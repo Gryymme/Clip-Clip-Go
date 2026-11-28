@@ -1,12 +1,14 @@
 import {displayPath, displayPathText} from '../pathDisplay';
-import {useEffect,useRef,useState} from 'react';
+import {useLayoutEffect,useRef,useState} from 'react';
+import {setupDialogLifecycle} from './setupDialogLifecycle';
 import {extensionIdError} from './types';
 import type {CompanionController} from './useCompanion';
 const names:Record<string,string>={'id-needed':'Extension ID needed',unknown:'Installation unknown',development:'Extension ID needed',ready:'Bridge ready',waiting:'Waiting for extension',connected:'Connected',unavailable:'Bridge unavailable'};
 export function SetupDialog({controller:c,onClose}:{controller:CompanionController;onClose:()=>void}){
  const dialog=useRef<HTMLDialogElement>(null),[browser,setBrowser]=useState(c.status.browserChoice.recommended??''),[id,setId]=useState(c.status.extensionId??''),[feedback,setFeedback]=useState('');
- useEffect(()=>{const previous=document.activeElement as HTMLElement|null;dialog.current?.showModal();return()=>{dialog.current?.close();previous?.focus();};},[]);
- const close=()=>{const node=dialog.current;if(!node||node.dataset.closing)return;if(matchMedia('(prefers-reduced-motion: reduce)').matches){onClose();return;}node.dataset.closing='true';node.animate([{opacity:1},{opacity:0}],{duration:parseFloat(getComputedStyle(node).getPropertyValue('--motion-fast'))||100}).finished.catch(()=>{}).finally(()=>{if(node.isConnected)onClose();});};
+ const lifecycle=useRef<ReturnType<typeof setupDialogLifecycle>|null>(null),closed=useRef(onClose);closed.current=onClose;
+ useLayoutEffect(()=>{if(!dialog.current)return;const owner=setupDialogLifecycle(dialog.current,()=>closed.current());lifecycle.current=owner;return()=>{owner.dispose();lifecycle.current=null;};},[]);
+ const close=()=>{if(!c.pending)lifecycle.current?.close();};
  const folder=c.status.extensionFolder,invalid=extensionIdError(id),waiting=c.status.phase==='waiting'&&id.trim()===c.status.extensionId;
  async function action(kind:Parameters<typeof c.action>[0],message:string){if(await c.action(kind))setFeedback(message);}
  return <dialog ref={dialog} className="companion-dialog" aria-labelledby="companion-dialog-title" onCancel={e=>{e.preventDefault();if(!c.pending)close();}}>

@@ -1,13 +1,21 @@
+import {queueBitmap} from '../downloader/thumbnailSnapshot';
 import type {Entry as QueueEntry} from './scheduler';
 import {Thumbnail} from '../converter/FileSummary';
+import {historyThumbnail} from '../history/thumbnails';
+import type {PreviewState} from '../converter/preview';
 import Icon from '../components/Icon';
 import {displayPath, displayPathText} from '../pathDisplay';
-import {useState,useEffect,type ReactNode} from 'react';
+import {useState,useEffect,useRef,type ReactNode} from 'react';
 import {finished, type Entry, type Status} from './scheduler';
 import {bytes} from '../downloader/model';
 
+function QueueBitmap({image}:{image:ImageBitmap}){const node=useRef<HTMLCanvasElement>(null);useEffect(()=>{node.current?.getContext('2d')?.drawImage(image,0,0,image.width,image.height);},[image]);return <figure className="file-preview"><canvas ref={node} width={image.width} height={image.height} aria-label="Submitted source thumbnail" style={{maxWidth:'100%',maxHeight:'100%',objectFit:'contain'}}/></figure>;}
 function JobThumbnail({entry}:{entry:QueueEntry}) {
-  const [failed,setFailed]=useState(false);
+  const [failed,setFailed]=useState(false),[output,setOutput]=useState<PreviewState>();
+  useEffect(()=>{let active=true;setOutput(undefined);setFailed(false);if(entry.historyOutput&&entry.thumbnail&&entry.thumbnail.category!=='document')void historyThumbnail(entry.id,entry.historyOutput).then(image=>{if(active&&image)setOutput({status:'ready',path:entry.historyOutput!,image});});return ()=>{active=false;};},[entry.id,entry.historyOutput]);
+  if(output) return <div title={entry.historyOutput}><Thumbnail file={{category:entry.thumbnail?.category??'document'}} state={failed?{status:'fallback',path:''}:output} onError={()=>setFailed(true)}/></div>;
+  const bitmap=entry.thumbnail?.bitmapKey?queueBitmap(entry.thumbnail.bitmapKey):undefined;
+  if(bitmap)return <QueueBitmap image={bitmap}/>;
   if(entry.thumbnail) return <Thumbnail file={{category:entry.thumbnail.category}} state={failed?{status:'fallback',path:''}:entry.thumbnail.state} onError={()=>setFailed(true)}/>;
   return <figure className="file-preview" aria-label={entry.type+' file'}><Icon name={entry.type==='Images to PDF'?'images':entry.type==='Downloader'?'video':'document'}/></figure>;
 }

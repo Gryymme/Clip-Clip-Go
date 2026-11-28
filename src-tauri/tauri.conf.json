@@ -13,12 +13,17 @@
     "windows": [
       {
         "label": "main",
-        "title": "Clip-Clip-Go",
+        "title": "ClipClipGO",
         "width": 1100,
         "height": 740,
         "minWidth": 640,
         "minHeight": 480,
-        "backgroundColor": "#11141c"
+        "decorations": false,
+        "maximizable": false,
+        "resizable": true,
+        "transparent": true,
+        "shadow": true,
+        "backgroundColor": "#00000000"
       }
     ],
     "security": {

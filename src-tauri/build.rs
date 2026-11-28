@@ -90,11 +90,14 @@ fn main() {
     }
     tauri_build::try_build(tauri_build::Attributes::new().app_manifest(
         tauri_build::AppManifest::new().commands(&[
+            "set_appearance",
             "choose_queue_destination",
             "prepare_download",
             "discard_download",
             "history_change",
             "history_open",
+            "history_thumbnail",
+            "history_delete",
             "history_flush_done",
             "queue_counts",
             "confirm_queue_close",

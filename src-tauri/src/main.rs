@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod bundled;
+mod appearance;
 mod companion;
 mod conversion;
 mod downloader;
@@ -9,6 +10,7 @@ mod engine;
 mod engine_integrity;
 mod gif;
 mod history;
+mod history_shell;
 mod images;
 mod media;
 mod pdf;
@@ -20,6 +22,7 @@ mod text;
 
 fn main() {
     tauri::Builder::default()
+        .manage(appearance::Appearance::default())
         .manage(history::Runtime::default())
         .manage(session::Session::default())
         .manage(conversion::Runtime::default())
@@ -27,6 +30,9 @@ fn main() {
         .manage(companion::Runtime::default())
         .setup(|app| {
             use tauri::Manager;
+            if let Some(window) = app.get_webview_window("main") {
+                appearance::round(&window)?;
+            }
             let runtime = app.state::<companion::Runtime>();
             if let Err(e) = runtime.start(app.handle().clone()) {
                 runtime.record_start_error(e);
@@ -36,6 +42,9 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .on_window_event(|window, event| {
             session::close_requested(window, event);
+            if matches!(event, tauri::WindowEvent::Focused(_)) {
+                appearance::refresh_frame(window);
+            }
             if let tauri::WindowEvent::DragDrop(tauri::DragDropEvent::Drop { paths, .. }) = event {
                 use tauri::Manager;
                 let state = window.state::<conversion::Runtime>();
@@ -47,11 +56,14 @@ fn main() {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            appearance::set_appearance,
             conversion::choose_queue_destination,
             downloader::prepare_download,
             downloader::discard_download,
             history::history_change,
             history::history_open,
+            history::history_thumbnail,
+            history::history_delete,
             session::history_flush_done,
             session::queue_counts,
             session::confirm_queue_close,

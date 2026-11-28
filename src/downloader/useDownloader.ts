@@ -1,3 +1,4 @@
+import {loadedThumbnail} from './thumbnailSnapshot';
 import {useQueue, queue, submitDownload} from '../queue/session';
 import {useEffect,useRef,useState} from 'react';
 import {invoke} from '@tauri-apps/api/core';
@@ -45,13 +46,13 @@ export function useDownloader(engineReady:boolean){
  });}
  async function start(){
   if(lock.current||busy||!inspection||!visiblePlan||localError)return;
-  const input={inspectionId:inspection.id,settings,title:inspection.media.title,source:inspection.media.source,name};
+  const input={inspectionId:inspection.id,settings,title:inspection.media.title,source:inspection.media.source,name,thumbnail:loadedThumbnail(inspection.media.thumbnail)};
   lock.current=true;setPending(true);setError(null);
   try{
    const selected=await selectDownloadOutput(input,(suggested,format)=>invoke<DownloadDestination|null>('choose_download_folder',{suggested,format}));
    if(!selected)return;
    setFolder(selected.folder);setName(selected.name);
-   setSubmittedId(await submitDownload(selected.inspectionId,selected.settings,selected.name,selected.title,selected.source));
+   setSubmittedId(await submitDownload(selected.inspectionId,selected.settings,selected.name,selected.title,selected.source,input.thumbnail));
   }catch(cause){setError(nativeError(cause));}finally{lock.current=false;setPending(false);}
  }
  async function cancel(){

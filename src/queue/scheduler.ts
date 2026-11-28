@@ -8,8 +8,9 @@ export interface Progress { stage: string; percent: number | null; destination?:
 export interface Entry extends Progress {
   id: string; type: TaskType; title: string; source: string; destination: string;
   status: Status; error?: string;
+  historyOutput?:string;
   attemptId?:string; startedAt?:number; finishedAt?:number; summary?:string; sourceHost?:string;
-  thumbnail?: {category:SelectedFile['category']; state:PreviewState};
+  thumbnail?: {bitmapKey?:string;category:SelectedFile['category']; state:PreviewState};
 }
 export interface Execution {
   run: (signal: AbortSignal, update: (progress: Progress) => void) => Promise<void>;

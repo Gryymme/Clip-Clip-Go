@@ -1,3 +1,4 @@
+import {captureLoadedThumbnail} from './thumbnailSnapshot';
 import {displayPath, displayPathText} from '../pathDisplay';
 import {QueueNotice} from '../queue/Queue';
 import {useState,type ReactNode} from 'react';
@@ -14,7 +15,7 @@ function Select({id,label,value,onChange,children,disabled=false,help}:{id:strin
  return <div className="download-field"><label className="field-label" htmlFor={id}>{label}</label><select id={id} value={value} onChange={e=>onChange(e.target.value)} disabled={disabled} aria-describedby={help?`${id}-help`:undefined}>{children}</select>{help&&<p className="field-help" id={`${id}-help`}>{help}</p>}</div>;
 }
 const number=(v:string)=>v===''?null:Number(v);
-function Thumbnail({url}:{url:string|null}){const [failed,setFailed]=useState(false);return <div className="file-preview">{url&&!failed?<img src={url} alt="" referrerPolicy="no-referrer" onError={()=>setFailed(true)}/>:<Icon name="download"/>}</div>;}
+function Thumbnail({url}:{url:string|null}){const [failed,setFailed]=useState(false);return <div className="file-preview">{url&&!failed?<img src={url} onLoad={e=>captureLoadedThumbnail(e.currentTarget)} alt="" referrerPolicy="no-referrer" onError={()=>setFailed(true)}/>:<Icon name="download"/>}</div>;}
 export function DownloadStatus({controller:c}:{controller:DownloaderController}){
  const j=c.job;if(!j||!active(j))return null;
  const busy=active(j), names:Record<string,string>={inspecting:'Fetching Media',downloading:'Downloading',merging:'Merging',converting:'Converting',finalizing:'Finalizing',cancelling:'Cancelling'};

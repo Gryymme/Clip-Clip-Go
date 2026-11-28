@@ -17,7 +17,7 @@ import { initialSelection, selectionReducer } from './converter/selection';
 import { useConversion } from './converter/useConversion';
 
 export default function App() {
-  const [activePage, setActivePage] = useState<PageName>('Converter');
+  const [activePage, setActivePage] = useState<PageName>('History');
   const [selection, dispatchSelection] = useReducer(selectionReducer, initialSelection);
   const selectionBusy = useRef(false);
   // Lives above page destinations: switching pages never resets either workflow.

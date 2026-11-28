@@ -1,3 +1,4 @@
+import {retainQueueBitmaps} from '../downloader/thumbnailSnapshot';
 import {history} from '../history/store';
 import {recordFrom} from '../history/model';
 import { invoke, isTauri } from '@tauri-apps/api/core';
@@ -9,6 +10,7 @@ import type { ConversionJob } from '../converter/conversion';
 import type { DownloadJob, DownloadSettings } from '../downloader/model';
 
 export const queue = new Scheduler();
+queue.subscribe(()=>retainQueueBitmaps(queue.getSnapshot().flatMap(e=>e.thumbnail?.bitmapKey?[e.thumbnail.bitmapKey]:[])));
 queue.onTerminal(entry=>{const record=recordFrom(entry);if(record&&isTauri())void history.change({action:'append',record});});
 export function useQueue() { return useSyncExternalStore(queue.subscribe, queue.getSnapshot, queue.getSnapshot); }
 export const outputBusy = () => queue.getSnapshot().some(e => e.status === 'running' || e.status === 'cancelling');
@@ -40,11 +42,11 @@ export function submitConversion<T>(type: Exclude<TaskType, 'Downloader'>, title
   const metadata = {type, title, source, destination,summary:type==='Converter'?(payload as {format?:string}).format?.toUpperCase():type==='Images to PDF'?`PDF · ${JSON.stringify((payload as {size?:unknown}).size??'default')}`:'PDF · source order'};
   return queue.submitSnapshot({...metadata, thumbnail}, payload, (snapshot, signal, update) => runNative('conversion', () => start(snapshot), signal, update), JSON.stringify([metadata, payload]));
 }
-export async function submitDownload(inspectionId: number, settings: DownloadSettings, name: string, title: string, source: string) {
+export async function submitDownload(inspectionId: number, settings: DownloadSettings, name: string, title: string, source: string, bitmapKey?:string) {
   const snapshot = structuredClone({inspectionId, settings, name});
   const prepared = await invoke<{ticket:number; destination:string;sourceHost:string}>('prepare_download', snapshot);
   try {
-    const id = queue.submit({type:'Downloader', title, source, sourceHost:prepared.sourceHost, summary:`${settings.format.toUpperCase()} · ${settings.mode} · ${settings.quality}${settings.resolution?' · '+settings.resolution+'p':''}`, destination:prepared.destination, thumbnail:{category:settings.mode==='audio'?'audio':'video',state:{status:'idle',path:''}}}, {
+    const id = queue.submit({type:'Downloader', title, source, sourceHost:prepared.sourceHost, summary:`${settings.format.toUpperCase()} · ${settings.mode} · ${settings.quality}${settings.resolution?' · '+settings.resolution+'p':''}`, destination:prepared.destination, thumbnail:{category:settings.mode==='audio'?'audio':'video',bitmapKey,state:{status:'idle',path:''}}}, {
       run:(signal, update) => runNative('download', () => invoke<DownloadJob>('start_download', {ticket:prepared.ticket}), signal, update),
       dispose:() => invoke('discard_download', {ticket:prepared.ticket}),
     }, JSON.stringify(['download', snapshot, prepared.destination]));

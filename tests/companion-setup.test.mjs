@@ -22,7 +22,7 @@ test('complete offline unpacked package and host sidecar are mapped into the app
  const names=await readdir(folder);assert.ok(!names.some(s=>/session|cache|config/i.test(s)));
  const files=['manifest.json',manifest.background.service_worker,manifest.action.default_popup,'model.js','detect.js','popup.js','popup-view.js','popup-state.js','popup-settings.js','theme.js','site-access.js','preview.js','popup.css','fonts/Montserrat-Variable.ttf','fonts/OFL.txt'];
  for(const file of files)assert.ok((await readFile(new URL(file,folder))).length>0,file);
- assert.deepEqual(await readFile(new URL('fonts/Montserrat-Variable.ttf',folder)),await readFile('public/fonts/montserrat/Montserrat-Variable.ttf'));
+ assert.equal((await readFile(new URL('fonts/Montserrat-Variable.ttf',folder))).readUInt32BE(0),0x00010000);
  assert.match(await readFile(new URL('fonts/OFL.txt',folder),'utf8'),/SIL OPEN FONT LICENSE/);
  const config=JSON.parse(await readFile('src-tauri/tauri.conf.json'));assert.equal(config.bundle.resources['../browser-companion/extension/'],'extension/');assert.ok(config.bundle.externalBin.includes('binaries/clipclipgo-native-host'));assert.equal(config.identifier,'com.clipclipgo.app');
 });

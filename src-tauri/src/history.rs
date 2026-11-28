@@ -19,8 +19,77 @@ pub struct Record {
     pub summary: String,
     pub source: String,
     pub output: Option<String>,
+    #[serde(default)]
+    pub published_files: Vec<PublishedFile>,
     pub failure: Option<String>,
     pub category: String,
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PublishedFile {
+    pub path: String,
+    pub size: u64,
+    pub modified: u64,
+    #[serde(default)]
+    pub identity: String,
+}
+pub fn publication_files(path: &Path) -> Vec<PublishedFile> {
+    if path.is_file() {
+        return checked_file(path).into_iter().collect();
+    }
+    let Ok(items) = std::fs::read_dir(path) else {
+        return vec![];
+    };
+    let mut files = Vec::new();
+    for item in items.take(10001) {
+        let Ok(item) = item else {
+            return vec![];
+        };
+        let Ok(file) = checked_file(&item.path()) else {
+            return vec![];
+        };
+        files.push(file);
+    }
+    if files.len() > 10000 {
+        vec![]
+    } else {
+        files.sort_by(|a, b| a.path.cmp(&b.path));
+        files
+    }
+}
+fn checked_file(path: &Path) -> Result<PublishedFile> {
+    use std::os::windows::fs::MetadataExt;
+    for ancestor in path.ancestors() {
+        let m = std::fs::symlink_metadata(ancestor).map_err(|_| "Output or parent unavailable")?;
+        if m.file_attributes() & 0x400 != 0 {
+            return Err("Reparse/symlink outputs are not eligible.".into());
+        }
+    }
+    let m = std::fs::metadata(path).map_err(|_| "Output unavailable")?;
+    if !m.is_file() {
+        return Err("Only individually published files can be recycled.".into());
+    }
+    let file = std::fs::File::open(path).map_err(|_| "Cannot identify output")?;
+    use std::os::windows::io::AsRawHandle;
+    use windows::Win32::{
+        Foundation::HANDLE,
+        Storage::FileSystem::{GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION},
+    };
+    let mut info = BY_HANDLE_FILE_INFORMATION::default();
+    unsafe {
+        GetFileInformationByHandle(HANDLE(file.as_raw_handle()), &mut info)
+            .map_err(|_| "Cannot identify output")?;
+    }
+    let identity = format!(
+        "{}:{}:{}",
+        info.dwVolumeSerialNumber, info.nFileIndexHigh, info.nFileIndexLow
+    );
+    Ok(PublishedFile {
+        identity,
+        path: path.to_string_lossy().into_owned(),
+        size: m.len(),
+        modified: m.last_write_time(),
+    })
 }
 fn clean(s: &str, max: usize) -> String {
     let lower = s.to_lowercase();
@@ -78,6 +147,25 @@ impl Record {
         if let Some(p) = &self.output {
             if p.len() > 32768 || p.contains('\0') || !Path::new(p).is_absolute() {
                 return Err("Invalid History output.".into());
+            }
+        }
+        if self.published_files.len() > 10000 {
+            return Err("Invalid publication manifest".into());
+        }
+        for file in &self.published_files {
+            let path = Path::new(&file.path);
+            if !path.is_absolute()
+                || path.components().any(|p| {
+                    matches!(
+                        p,
+                        std::path::Component::ParentDir | std::path::Component::CurDir
+                    )
+                })
+                || !self.output.as_ref().is_some_and(|out| {
+                    path == Path::new(out) || path.parent() == Some(Path::new(out))
+                })
+            {
+                return Err("Invalid publication target".into());
             }
         }
         Ok(self)
@@ -174,6 +262,13 @@ impl Store {
         if next.seen.len() > 2000 {
             next.seen.drain(..next.seen.len() - 2000);
         }
+        if serde_json::to_vec(&next)
+            .map_err(|_| "History serialization failed")?
+            .len()
+            > 32 * 1024 * 1024
+        {
+            return Err("History publication metadata exceeds the storage budget. Existing history was preserved.".into());
+        }
         let parent = path.parent().ok_or("History storage is unavailable.")?;
         std::fs::create_dir_all(parent).map_err(|_| {
             "History could not be saved. Check app-data permissions and disk space, then Retry."
@@ -215,9 +310,10 @@ pub async fn history_change(
     app: tauri::AppHandle,
     state: tauri::State<'_, Runtime>,
     core: tauri::State<'_, crate::conversion::Runtime>,
-    change: Change,
+    mut change: Change,
 ) -> Result<Saved> {
-    if let Change::Append { record } = &change {
+    if let Change::Append { record } = &mut change {
+        record.published_files.clear();
         if record.status == "completed"
             && record
                 .output
@@ -225,6 +321,27 @@ pub async fn history_change(
                 .is_some_and(|p| !core.core.owned_output(Path::new(p)))
         {
             return Err("The output was not published by this session.".into());
+        }
+    }
+    if let Change::Append { record } = &mut change {
+        if record.status == "completed" {
+            if let Some(output) = &record.output {
+                record.published_files = core.core.published_files(Path::new(output));
+                if let Some(file) = record.published_files.first() {
+                    let ext = Path::new(&file.path)
+                        .extension()
+                        .unwrap_or_default()
+                        .to_string_lossy()
+                        .to_lowercase();
+                    record.category = match ext.as_str() {
+                        "png" | "jpg" | "jpeg" | "webp" | "gif" | "bmp" | "tiff" => "image",
+                        "mp4" | "mkv" | "webm" | "mov" => "video",
+                        "mp3" | "wav" | "flac" | "ogg" | "opus" | "m4a" => "audio",
+                        _ => "document",
+                    }
+                    .into();
+                }
+            }
         }
     }
     state.0.lock().unwrap().change(&location(&app)?, change)
@@ -268,6 +385,7 @@ mod tests {
             summary: "FLAC".into(),
             source: "tone.wav".into(),
             output: Some(r"C:\fixture.flac".into()),
+            published_files: vec![],
             failure: Some("https://media.test/item?signature=private Cookie: password".into()),
             category: "audio".into(),
         }
@@ -416,5 +534,211 @@ mod tests {
         }
         assert!(r.output.is_none());
         assert!(record(2, "waiting").sanitize().is_err());
+    }
+}
+
+#[tauri::command]
+pub async fn history_thumbnail(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, Runtime>,
+    id: String,
+) -> Result<crate::preview::Thumbnail> {
+    let path = {
+        let mut store = state.0.lock().unwrap();
+        let saved = store.load(&location(&app)?)?;
+        let r = saved
+            .records
+            .iter()
+            .find(|r| r.id == id && r.status == "completed")
+            .ok_or("Record unavailable")?;
+        let p = r
+            .published_files
+            .first()
+            .map(|p| p.path.clone())
+            .or_else(|| r.output.clone())
+            .ok_or("No output")?;
+        if !["image", "video", "audio"].contains(&r.category.as_str()) {
+            return Err("No media thumbnail".into());
+        }
+        p
+    };
+    static SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    tauri::async_runtime::spawn_blocking(move || {
+        let _serial = SERIAL.try_lock().map_err(|_| "Thumbnail worker busy")?;
+        checked_file(Path::new(&path))?;
+        crate::history_shell::thumbnail(Path::new(&path))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+fn same_output(a: &Path, b: &Path) -> bool {
+    std::fs::canonicalize(a)
+        .unwrap_or_else(|_| a.to_owned())
+        .to_string_lossy()
+        .eq_ignore_ascii_case(
+            &std::fs::canonicalize(b)
+                .unwrap_or_else(|_| b.to_owned())
+                .to_string_lossy(),
+        )
+}
+fn output_exists(path: &Path) -> Result<bool> {
+    match std::fs::symlink_metadata(path) {
+        Ok(_) => Ok(true),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(_) => Err("Output is inaccessible; record retained.".into()),
+    }
+}
+fn recycle_outputs(
+    record: &Record,
+    saved: &Saved,
+    mut recycle: impl FnMut(&Path) -> Result<()>,
+) -> Result<()> {
+    if record.status != "completed" || record.published_files.is_empty() {
+        return Err("No native publication manifest; remove history only.".into());
+    }
+    for file in &record.published_files {
+        let path = Path::new(&file.path);
+        if saved.records.iter().any(|r| {
+            r.id != record.id
+                && (r
+                    .output
+                    .as_deref()
+                    .is_some_and(|p| same_output(Path::new(p), path) || path.parent().is_some_and(|parent|same_output(Path::new(p),parent)))
+                    || r.published_files.iter().any(|p| {
+                        same_output(Path::new(&p.path), path)
+                            || (!p.identity.is_empty() && p.identity == file.identity)
+                    }))
+        }) {
+            return Err("An output is referenced by another History record.".into());
+        }
+        if !output_exists(path)? {
+            continue;
+        }
+        let current = checked_file(path)?;
+        if current.size != file.size
+            || current.modified != file.modified
+            || file.identity.is_empty()
+            || current.identity != file.identity
+        {
+            return Err("An output has changed since publication. History retained.".into());
+        }
+    }
+    let mut recycled = 0;
+    for file in &record.published_files {
+        let path = Path::new(&file.path);
+        let result = (|| -> Result<bool> {
+            if !output_exists(path)? {
+                return Ok(false);
+            }
+            let current = checked_file(path)?;
+            if current.identity != file.identity
+                || current.size != file.size
+                || current.modified != file.modified
+            {
+                return Err("Output changed since publication".into());
+            }
+            recycle(path)?;
+            Ok(true)
+        })();
+        match result {
+            Ok(true)=>recycled+=1,
+            Ok(false)=>{},
+            Err(error)=>return Err(format!("Could not recycle {}: {}. {} earlier output(s) were recycled; History record retained.",path.file_name().unwrap_or_default().to_string_lossy(),error,recycled)),
+        }
+    }
+    Ok(())
+}
+#[tauri::command]
+pub async fn history_delete(app: tauri::AppHandle, id: String) -> Result<Saved> {
+    // Serialize with record mutations and duplicate removals throughout the operation.
+    let location = location(&app)?;
+    let handle = app.clone();
+    tauri::async_runtime::spawn_blocking(move||{
+ let state=handle.state::<Runtime>();let mut store=state.0.lock().unwrap();let saved=store.load(&location)?.clone();
+ let record=saved.records.iter().find(|r|r.id==id).ok_or("Record unavailable")?;
+ if record.status!="completed"||record.published_files.is_empty(){return Err("This older record has no verified file manifest. Remove history only; files were not deleted.".into());}
+ for file in &record.published_files {if handle.state::<crate::conversion::Runtime>().core.selected_input(Path::new(&file.path)){return Err("An output is selected as an input in this session. Record retained.".into());}}
+ recycle_outputs(record,&saved,crate::history_shell::recycle)?;
+ store.change(&location,Change::Remove{id})
+ }).await.map_err(|e|e.to_string())?
+}
+
+#[cfg(test)]
+mod removal_tests {
+    use super::*;
+    fn fixture() -> (tempfile::TempDir, Record, Saved) {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("target/history-removal-fixtures");
+        std::fs::create_dir_all(&root).unwrap();
+        let dir = tempfile::tempdir_in(root).unwrap();
+        for name in ["one.png", "two.png"] {
+            std::fs::write(dir.path().join(name), b"disposable mock output").unwrap();
+        }
+        let files = publication_files(dir.path());
+        assert_eq!(files.len(), 2);
+        let r = Record {
+            id: "fixture".into(),
+            task: "Converter".into(),
+            title: "Generated fixtures".into(),
+            status: "completed".into(),
+            started_at: 1,
+            finished_at: 2,
+            summary: "PNG".into(),
+            source: "source.pdf".into(),
+            output: Some(dir.path().to_string_lossy().into()),
+            failure: None,
+            category: "image".into(),
+            published_files: files,
+        };
+        let mut saved = Saved::default();
+        saved.records.push(r.clone());
+        (dir, r, saved)
+    }
+    #[test]
+    fn recycling_failure_retains_manifest_and_retry_skips_missing_outputs() {
+        let (_dir, r, s) = fixture();
+        let mut calls = 0;
+        assert!(recycle_outputs(&r, &s, |path| {
+            calls += 1;
+            if calls == 2 {
+                return Err("Mock locked file".into());
+            }
+            std::fs::rename(path, path.with_extension("mock-recycled")).unwrap();
+            Ok(())
+        })
+        .is_err());
+        assert_eq!(calls, 2);
+        assert_eq!(s.records.len(), 1);
+        let mut retry = 0;
+        recycle_outputs(&r, &s, |_| {
+            retry += 1;
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(retry, 1);
+    }
+    #[test]
+    fn changed_shared_and_unverified_targets_never_reach_recycler() {
+        let (_dir, mut r, mut saved) = fixture();
+        let mut other = r.clone();
+        other.id = "other".into();
+        saved.records.push(other);
+        assert!(recycle_outputs(&r, &saved, |_| panic!("shared output must not recycle")).is_err());
+        saved.records.pop();
+        std::fs::write(&r.published_files[0].path, b"replacement").unwrap();
+        assert!(
+            recycle_outputs(&r, &saved, |_| panic!("changed output must not recycle")).is_err()
+        );
+        r.published_files.clear();
+        assert!(recycle_outputs(&r, &saved, |_| panic!("legacy output must not recycle")).is_err());
+    }
+    #[test]
+    fn publication_manifest_rejects_external_and_directory_targets() {
+        let (d, mut r, _) = fixture();
+        r.published_files[0].path = std::env::temp_dir()
+            .join("unrelated.png")
+            .to_string_lossy()
+            .into();
+        assert!(r.sanitize().is_err());
+        assert!(checked_file(d.path()).is_err());
     }
 }

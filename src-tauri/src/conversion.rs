@@ -54,6 +54,7 @@ struct Inner {
     selected: HashSet<PathBuf>,
     destinations: HashSet<PathBuf>,
     outputs: HashSet<PathBuf>,
+    receipts: std::collections::HashMap<PathBuf, Vec<crate::history::PublishedFile>>,
     inspections: Vec<Arc<Control>>,
 }
 #[derive(Default)]
@@ -87,7 +88,18 @@ impl Drop for Operation {
 }
 impl Core {
     pub fn record_output(&self, path: &Path) {
-        self.inner.lock().unwrap().outputs.insert(path.to_owned());
+        let receipts=crate::history::publication_files(path);
+        let mut inner=self.inner.lock().unwrap();
+        if inner.receipts.len()>=500 {if let Some(key)=inner.receipts.keys().next().cloned(){inner.receipts.remove(&key);}}
+        inner.receipts.insert(path.to_owned(),receipts);
+        inner.outputs.insert(path.to_owned());
+    }
+    pub fn published_files(&self,path:&Path)->Vec<crate::history::PublishedFile>{
+        self.inner.lock().unwrap().receipts.get(path).cloned().unwrap_or_default()
+    }
+    pub fn selected_input(&self,path:&Path)->bool {
+        let key=std::fs::canonicalize(path).unwrap_or_else(|_|path.to_owned()).to_string_lossy().to_lowercase();
+        self.inner.lock().unwrap().selected.iter().any(|p|std::fs::canonicalize(p).unwrap_or_else(|_|p.clone()).to_string_lossy().to_lowercase()==key)
     }
     pub fn owned_output(&self, path: &Path) -> bool {
         self.inner.lock().unwrap().outputs.contains(path)

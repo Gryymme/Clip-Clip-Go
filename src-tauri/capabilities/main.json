@@ -1,17 +1,23 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "main",
-  "description": "Allow the main local window to select files, inspect engines/media and manage one typed conversion. No shell or general filesystem access.",
+  "description": "Allow the main local window's minimize, close, dragging and appearance controls alongside existing file and job commands. No shell or general filesystem access.",
   "local": true,
   "windows": [
     "main"
   ],
   "permissions": [
+    "core:window:allow-minimize",
+    "core:window:allow-close",
+    "core:window:allow-start-dragging",
+    "allow-set-appearance",
     "allow-choose-queue-destination",
     "allow-prepare-download",
     "allow-discard-download",
     "allow-history-change",
     "allow-history-open",
+    "allow-history-thumbnail",
+    "allow-history-delete",
     "allow-history-flush-done",
     "allow-queue-counts",
     "allow-confirm-queue-close",

@@ -1,0 +1,13 @@
+{
+  "family": "Plus Jakarta Sans",
+  "upstream": "https://github.com/tokotype/PlusJakartaSans",
+  "commit": "163c006ff169bbb932757276b98a26f36a1409d8",
+  "sourceDirectory": "fonts/webfonts",
+  "license": "OFL.txt",
+  "styles": "Unmodified official normal static WOFF2: 400, 600, 700 only.",
+  "sha256": {
+    "PlusJakartaSans-Regular.woff2": "f282de8041ff1231d64336ab69ecea03f2a31c127fe509ec7b99814ff2fb9b41",
+    "PlusJakartaSans-SemiBold.woff2": "16387125b045457b8d49123d31bcc143e696cf9e867831f8ae41eb244b11106e",
+    "PlusJakartaSans-Bold.woff2": "8d76ee4c4f645bc12ebdeae87f8ec2468bade2d4f04458416848229bcc804342"
+  }
+}
