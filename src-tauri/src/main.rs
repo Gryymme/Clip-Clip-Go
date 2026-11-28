@@ -11,6 +11,7 @@ mod engine_integrity;
 mod gif;
 mod history;
 mod history_shell;
+mod history_cache;
 mod images;
 mod media;
 mod pdf;
@@ -63,6 +64,7 @@ fn main() {
             history::history_change,
             history::history_open,
             history::history_thumbnail,
+            history_cache::history_thumbnail_cache,
             history::history_delete,
             session::history_flush_done,
             session::queue_counts,

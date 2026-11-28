@@ -1,3 +1,4 @@
+import {pruneHistoryPreviews,historyPreviewDrain} from './retainPreview.ts';
 import {invoke,isTauri} from '@tauri-apps/api/core';
 import {useSyncExternalStore} from 'react';
 import type {HistoryRecord} from './model';
@@ -9,9 +10,9 @@ export class HistoryStore {
  constructor(transport:(change:unknown)=>Promise<{records:HistoryRecord[];enabled:boolean}>){this.transport=transport;}
  subscribe=(fn:()=>void)=>{this.listeners.add(fn);return ()=>{this.listeners.delete(fn);};};
  getSnapshot=()=>this.state;
- drain=()=>this.tail;
+ drain=()=>this.tail.then(()=>historyPreviewDrain());
  change(change:unknown){
-  this.tail=this.tail.then(async()=>{try{const saved=await this.transport(change);this.state={records:saved.records,enabled:saved.enabled,loading:false};}
+  this.tail=this.tail.then(async()=>{try{const saved=await this.transport(change);this.state={records:saved.records,enabled:saved.enabled,loading:false};pruneHistoryPreviews(saved.records.map(r=>r.id));}
    catch{this.state={...this.state,loading:false,error:'History is unavailable. Check app-data permissions/disk space or repair history-v1.json, then Retry. Unreadable files are preserved.'};}
    this.listeners.forEach(fn=>fn());});return this.tail;
  }

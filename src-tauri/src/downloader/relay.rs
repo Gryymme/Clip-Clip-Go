@@ -785,3 +785,4 @@ mod tests {
         assert!(dash("<!DOCTYPE MPD><MPD/>", &base, &map).is_err());
     }
 }
+

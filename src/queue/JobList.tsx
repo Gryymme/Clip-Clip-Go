@@ -1,3 +1,4 @@
+import {retainedHistoryBitmap} from '../history/retainPreview';
 import {queueBitmap} from '../downloader/thumbnailSnapshot';
 import type {Entry as QueueEntry} from './scheduler';
 import {Thumbnail} from '../converter/FileSummary';
@@ -9,11 +10,15 @@ import {useState,useEffect,useRef,type ReactNode} from 'react';
 import {finished, type Entry, type Status} from './scheduler';
 import {bytes} from '../downloader/model';
 
-function QueueBitmap({image}:{image:ImageBitmap}){const node=useRef<HTMLCanvasElement>(null);useEffect(()=>{node.current?.getContext('2d')?.drawImage(image,0,0,image.width,image.height);},[image]);return <figure className="file-preview"><canvas ref={node} width={image.width} height={image.height} aria-label="Submitted source thumbnail" style={{maxWidth:'100%',maxHeight:'100%',objectFit:'contain'}}/></figure>;}
+function QueueBitmap({image}:{image:ImageBitmap}){const node=useRef<HTMLCanvasElement>(null);useEffect(()=>{node.current?.getContext('2d')?.drawImage(image,0,0,image.width,image.height);},[image]);return <figure className="file-preview"><canvas ref={node} width={image.width} height={image.height} aria-label="Submitted source thumbnail" style={{width:'100%',height:'100%',objectFit:'cover',objectPosition:'center',borderRadius:'inherit'}}/></figure>;}
 function JobThumbnail({entry}:{entry:QueueEntry}) {
+  const [revision,setRevision]=useState(0);
+  useEffect(()=>{const ready=(event:Event)=>{if((event as CustomEvent).detail===entry.id)setRevision(n=>n+1);};window.addEventListener('history-preview-ready',ready);return()=>window.removeEventListener('history-preview-ready',ready);},[entry.id]);
   const [failed,setFailed]=useState(false),[output,setOutput]=useState<PreviewState>();
-  useEffect(()=>{let active=true;setOutput(undefined);setFailed(false);if(entry.historyOutput&&entry.thumbnail&&entry.thumbnail.category!=='document')void historyThumbnail(entry.id,entry.historyOutput).then(image=>{if(active&&image)setOutput({status:'ready',path:entry.historyOutput!,image});});return ()=>{active=false;};},[entry.id,entry.historyOutput]);
-  if(output) return <div title={entry.historyOutput}><Thumbnail file={{category:entry.thumbnail?.category??'document'}} state={failed?{status:'fallback',path:''}:output} onError={()=>setFailed(true)}/></div>;
+  useEffect(()=>{let active=true;setOutput(undefined);setFailed(false);if(entry.historyThumbnailId||entry.historyOutput)void historyThumbnail(entry.historyThumbnailId??entry.id,entry.historyOutput??'').then(image=>{if(active&&image)setOutput({status:'ready',path:entry.historyOutput!,image});});return ()=>{active=false;};},[entry.id,entry.historyOutput,entry.historyThumbnailId,revision]);
+  const retained=entry.historyThumbnailId||entry.historyOutput?retainedHistoryBitmap(entry.id):undefined;
+  if(retained)return <QueueBitmap image={retained}/>;
+  if(output) return <div className="queue-thumbnail-wrap" title={entry.historyOutput}><Thumbnail file={{category:entry.thumbnail?.category??'document'}} state={failed?{status:'fallback',path:''}:output} onError={()=>setFailed(true)}/></div>;
   const bitmap=entry.thumbnail?.bitmapKey?queueBitmap(entry.thumbnail.bitmapKey):undefined;
   if(bitmap)return <QueueBitmap image={bitmap}/>;
   if(entry.thumbnail) return <Thumbnail file={{category:entry.thumbnail.category}} state={failed?{status:'fallback',path:''}:entry.thumbnail.state} onError={()=>setFailed(true)}/>;

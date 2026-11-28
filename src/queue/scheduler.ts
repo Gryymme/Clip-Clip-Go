@@ -8,7 +8,7 @@ export interface Progress { stage: string; percent: number | null; destination?:
 export interface Entry extends Progress {
   id: string; type: TaskType; title: string; source: string; destination: string;
   status: Status; error?: string;
-  historyOutput?:string;
+  historyOutput?:string; historyThumbnailId?:string;
   attemptId?:string; startedAt?:number; finishedAt?:number; summary?:string; sourceHost?:string;
   thumbnail?: {bitmapKey?:string;category:SelectedFile['category']; state:PreviewState};
 }

@@ -1,3 +1,4 @@
+import {captureHistoryPreview,retainHistoryPreview} from '../history/retainPreview';
 import {retainQueueBitmaps} from '../downloader/thumbnailSnapshot';
 import {history} from '../history/store';
 import {recordFrom} from '../history/model';
@@ -11,7 +12,7 @@ import type { DownloadJob, DownloadSettings } from '../downloader/model';
 
 export const queue = new Scheduler();
 queue.subscribe(()=>retainQueueBitmaps(queue.getSnapshot().flatMap(e=>e.thumbnail?.bitmapKey?[e.thumbnail.bitmapKey]:[])));
-queue.onTerminal(entry=>{const record=recordFrom(entry);if(record&&isTauri())void history.change({action:'append',record});});
+queue.onTerminal(entry=>{const record=recordFrom(entry);if(record&&isTauri()){const copy=record.status==='completed'?captureHistoryPreview(entry):Promise.resolve(null);const saved=history.change({action:'append',record});retainHistoryPreview(record.id,copy,saved,()=>history.getSnapshot().records.some(r=>r.id===record.id));}});
 export function useQueue() { return useSyncExternalStore(queue.subscribe, queue.getSnapshot, queue.getSnapshot); }
 export const outputBusy = () => queue.getSnapshot().some(e => e.status === 'running' || e.status === 'cancelling');
 // Counts are read directly from the authoritative scheduler at close time.

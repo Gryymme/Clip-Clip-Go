@@ -23,7 +23,12 @@ pub struct Record {
     pub published_files: Vec<PublishedFile>,
     pub failure: Option<String>,
     pub category: String,
+    #[serde(default, skip_serializing_if="Option::is_none")]
+    pub thumbnail: Option<ThumbnailReference>,
 }
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all="camelCase", deny_unknown_fields)]
+pub struct ThumbnailReference { pub key:String, pub output:String, pub size:u64, pub modified:u64 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct PublishedFile {
@@ -131,6 +136,7 @@ impl Record {
         {
             return Err("Invalid History record.".into());
         }
+        if self.thumbnail.as_ref().is_some_and(|t|t.key!=self.id||(!self.published_files.iter().any(|p|p.path==t.output)&&self.output.as_ref()!=Some(&t.output))) {self.thumbnail=None;}
         self.title = clean(&self.title, 300);
         self.source = clean(&self.source, 300);
         self.summary = clean(&self.summary, 300);
@@ -252,6 +258,7 @@ impl Store {
                     next.records.insert(0, record);
                 }
             }
+            Change::Thumbnail {id,thumbnail} => {if let Some(record)=next.records.iter_mut().find(|r|r.id==id){record.thumbnail=thumbnail;}},
             Change::Remove { id } => next.records.retain(|r| r.id != id),
             Change::Clear => next.records.clear(),
             Change::Enabled { enabled } => next.enabled = enabled,
@@ -291,6 +298,7 @@ impl Store {
 #[serde(tag = "action", rename_all = "camelCase", deny_unknown_fields)]
 pub enum Change {
     Load,
+    Thumbnail {id:String,thumbnail:Option<ThumbnailReference>},
     Append { record: Record },
     Remove { id: String },
     Clear,
@@ -312,8 +320,10 @@ pub async fn history_change(
     core: tauri::State<'_, crate::conversion::Runtime>,
     mut change: Change,
 ) -> Result<Saved> {
+    if matches!(change,Change::Thumbnail{..}) {return Err("Thumbnail references are native-owned".into());}
     if let Change::Append { record } = &mut change {
         record.published_files.clear();
+        record.thumbnail=None;
         if record.status == "completed"
             && record
                 .output
@@ -344,7 +354,9 @@ pub async fn history_change(
             }
         }
     }
-    state.0.lock().unwrap().change(&location(&app)?, change)
+    let saved=state.0.lock().unwrap().change(&location(&app)?, change)?;
+    schedule_previews(&app);
+    Ok(saved)
 }
 #[tauri::command]
 pub fn history_open(
@@ -388,6 +400,7 @@ mod tests {
             published_files: vec![],
             failure: Some("https://media.test/item?signature=private Cookie: password".into()),
             category: "audio".into(),
+            thumbnail: None,
         }
     }
     #[test]
@@ -543,33 +556,13 @@ pub async fn history_thumbnail(
     state: tauri::State<'_, Runtime>,
     id: String,
 ) -> Result<crate::preview::Thumbnail> {
-    let path = {
-        let mut store = state.0.lock().unwrap();
-        let saved = store.load(&location(&app)?)?;
-        let r = saved
-            .records
-            .iter()
-            .find(|r| r.id == id && r.status == "completed")
-            .ok_or("Record unavailable")?;
-        let p = r
-            .published_files
-            .first()
-            .map(|p| p.path.clone())
-            .or_else(|| r.output.clone())
-            .ok_or("No output")?;
-        if !["image", "video", "audio"].contains(&r.category.as_str()) {
-            return Err("No media thumbnail".into());
-        }
-        p
-    };
-    static SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
-    tauri::async_runtime::spawn_blocking(move || {
-        let _serial = SERIAL.try_lock().map_err(|_| "Thumbnail worker busy")?;
-        checked_file(Path::new(&path))?;
-        crate::history_shell::thumbnail(Path::new(&path))
-    })
-    .await
-    .map_err(|e| e.to_string())?
+    let _ = state;
+    tauri::async_runtime::spawn_blocking(move||{
+        if let Some(image)=fast_preview(&app,&id){return Ok(image);}
+        let _worker=PREVIEW_SERIAL.lock().map_err(|_|"Thumbnail worker unavailable")?;
+        reconcile_preview(&app,&id)
+    }).await.map_err(|e|e.to_string())?
+
 }
 fn same_output(a: &Path, b: &Path) -> bool {
     std::fs::canonicalize(a)
@@ -658,8 +651,8 @@ pub async fn history_delete(app: tauri::AppHandle, id: String) -> Result<Saved> 
  let record=saved.records.iter().find(|r|r.id==id).ok_or("Record unavailable")?;
  if record.status!="completed"||record.published_files.is_empty(){return Err("This older record has no verified file manifest. Remove history only; files were not deleted.".into());}
  for file in &record.published_files {if handle.state::<crate::conversion::Runtime>().core.selected_input(Path::new(&file.path)){return Err("An output is selected as an input in this session. Record retained.".into());}}
- recycle_outputs(record,&saved,crate::history_shell::recycle)?;
- store.change(&location,Change::Remove{id})
+ if let Err(error)=recycle_outputs(record,&saved,crate::history_shell::recycle){drop(store);schedule_previews(&handle);return Err(error);}
+ let saved=store.change(&location,Change::Remove{id})?;drop(store);schedule_previews(&handle);Ok(saved)
  }).await.map_err(|e|e.to_string())?
 }
 
@@ -687,11 +680,40 @@ mod removal_tests {
             output: Some(dir.path().to_string_lossy().into()),
             failure: None,
             category: "image".into(),
+            thumbnail: None,
             published_files: files,
         };
         let mut saved = Saved::default();
         saved.records.push(r.clone());
         (dir, r, saved)
+    }
+
+    #[test]
+    fn thumbnail_and_record_survive_disk_reinitialization() {
+        use base64::Engine;
+        let (dir,r,_)=fixture();let file=dir.path().join("history-v1.json");let cache=dir.path().join("history-thumbnails-v1");
+        let mut store=Store::default();store.change(&file,Change::Append{record:r.clone()}).unwrap();
+        let image=image::RgbaImage::from_pixel(32,24,image::Rgba([42,99,155,255]));
+        let mut png=std::io::Cursor::new(Vec::new());image.write_to(&mut png,image::ImageFormat::Png).unwrap();
+        let url=format!("data:image/png;base64,{}",base64::prelude::BASE64_STANDARD.encode(png.into_inner()));
+        let hash=url.bytes().fold(2166136261u32,|hash,b|(hash^b as u32).wrapping_mul(16777619));
+        let row=serde_json::json!({"key":r.id,"image":{"dataUrl":url,"width":32,"height":24},"hash":hash,"bytes":url.len()*2,"at":1});
+        crate::history_cache::change(&cache,serde_json::from_value(serde_json::json!({"action":"put","row":row})).unwrap()).unwrap();
+        drop(store); // No cached Store/bitmap/IndexedDB state participates in restore.
+        let mut restarted=Store::default();let saved=restarted.load(&file).unwrap();assert_eq!(saved.records[0].id,r.id);
+        let read=||crate::history_cache::change(&cache,serde_json::from_value(serde_json::json!({"action":"get","key":r.id})).unwrap()).unwrap();
+        let restored=read();assert_eq!(restored["image"]["dataUrl"],url);
+        if let Some(output)=std::env::var_os("CLIPCLIPGO_THUMBNAIL_FIXTURE") {
+            let output=PathBuf::from(output);let workspace=Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().canonicalize().unwrap();
+            assert!(output.parent().unwrap().canonicalize().unwrap().starts_with(&workspace));
+            std::fs::write(output,serde_json::to_vec(&restored).unwrap()).unwrap();
+        }
+        let bytes=base64::prelude::BASE64_STANDARD.decode(restored["image"]["dataUrl"].as_str().unwrap().strip_prefix("data:image/png;base64,").unwrap()).unwrap();assert!(image::load_from_memory(&bytes).is_ok());
+        // Only cache files are touched; missing/corrupt PNGs are optional previews.
+        std::fs::write(cache.join("fixture.png"),b"corrupt").unwrap();assert!(read().is_null());
+        std::fs::remove_file(cache.join("fixture.png")).unwrap();assert!(read().is_null());
+        assert_eq!(restarted.load(&file).unwrap().records.len(),1);
+        assert!(crate::history_cache::change(&cache,serde_json::from_value(serde_json::json!({"action":"get","key":"../source"})).unwrap()).unwrap().is_null());
     }
     #[test]
     fn recycling_failure_retains_manifest_and_retry_skips_missing_outputs() {
@@ -741,4 +763,264 @@ mod removal_tests {
         assert!(r.sanitize().is_err());
         assert!(checked_file(d.path()).is_err());
     }
+}
+
+// All writes, reference updates and orphan cleanup share this worker gate.
+static PREVIEW_SERIAL: Mutex<()> = Mutex::new(());
+static PREVIEW_FAILURES: std::sync::LazyLock<Mutex<std::collections::HashSet<String>>> = std::sync::LazyLock::new(||Mutex::new(std::collections::HashSet::new()));
+static PREVIEW_RUNNING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static PREVIEW_DIRTY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+fn cache_root(app:&tauri::AppHandle)->Result<PathBuf>{Ok(location(app)?.parent().ok_or("No app data")?.join("history-thumbnails-v1"))}
+fn cache_op(root:&Path,op:crate::history_cache::Change)->Result<serde_json::Value>{
+    let _guard=crate::history_cache::LOCK.lock().map_err(|_|"Cache unavailable")?;
+    crate::history_cache::change(root,op)
+}
+#[derive(Debug,PartialEq)]
+enum OutputState { Present(u64,u64), Missing, Unavailable }
+fn output_state(path:&Path)->OutputState {
+    use std::os::windows::fs::MetadataExt;
+    match std::fs::symlink_metadata(path) {
+        Ok(meta) if meta.is_file() && meta.file_attributes()&0x400==0 => OutputState::Present(meta.len(),meta.last_write_time()),
+        Err(error) if error.kind()==std::io::ErrorKind::NotFound => {
+            if path.parent().is_some_and(|p|std::fs::read_dir(p).is_ok()){return OutputState::Missing;}
+            // A missing parent on an online fixed local volume is confirmed gone.
+            // Disconnected shares/removable drives remain unavailable, not deleted.
+            let text=path.to_string_lossy();let text=text.strip_prefix(r"\\?\").unwrap_or(&text);
+            if text.as_bytes().get(1)==Some(&b':') {
+                let root=format!(r"{}:\",&text[..1]);let wide:Vec<u16>=root.encode_utf16().chain(Some(0)).collect();
+                if unsafe{windows_sys::Win32::Storage::FileSystem::GetDriveTypeW(wide.as_ptr())}==3 && std::fs::read_dir(&root).is_ok(){return OutputState::Missing;}
+            }
+            OutputState::Unavailable
+        },
+        _=>OutputState::Unavailable,
+    }
+}
+fn record_preview(store:&mut Store,path:&Path,id:&str,thumbnail:Option<ThumbnailReference>)->Result<()> {
+    store.change(path,Change::Thumbnail{id:id.into(),thumbnail})?;Ok(())
+}
+fn read_cached(root:&Path,key:&str)->Option<crate::preview::Thumbnail>{
+    let row=cache_op(root,crate::history_cache::Change::Get{key:key.into()}).ok()?;
+    let image=row.get("image")?;
+    Some(crate::preview::Thumbnail{data_url:image["dataUrl"].as_str()?.into(),width:image["width"].as_u64()? as u32,height:image["height"].as_u64()? as u32,source_width:None,source_height:None})
+}
+fn write_preview(root:&Path,key:&str,image:crate::preview::Thumbnail)->Result<()> {
+    use base64::Engine;
+    let mut bytes=base64::prelude::BASE64_STANDARD.decode(image.data_url.strip_prefix("data:image/png;base64,").ok_or("Invalid PNG")?).map_err(|e|e.to_string())?;
+    let (mut width,mut height)=(image.width,image.height);
+    if bytes.len()>262144 {
+        let scaled=image::load_from_memory_with_format(&bytes,image::ImageFormat::Png).map_err(|e|e.to_string())?.thumbnail(256,192);
+        width=scaled.width();height=scaled.height();let mut out=std::io::Cursor::new(Vec::new());scaled.write_to(&mut out,image::ImageFormat::Png).map_err(|e|e.to_string())?;bytes=out.into_inner();
+    }
+    let data_url=format!("data:image/png;base64,{}",base64::prelude::BASE64_STANDARD.encode(bytes));
+    let hash=data_url.bytes().fold(2166136261u32,|hash,b|(hash^b as u32).wrapping_mul(16777619));
+    let row=crate::history_cache::Row{key:key.into(),bytes:data_url.len() as u64*2,hash,at:std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis() as u64,image:crate::history_cache::Image{data_url,width,height}};
+    cache_op(root,crate::history_cache::Change::Put{row})?;Ok(())
+}
+fn fast_preview(app:&tauri::AppHandle,id:&str)->Option<crate::preview::Thumbnail>{
+    let state=app.state::<Runtime>();let reference={let mut store=state.0.lock().ok()?;store.load(&location(app).ok()?).ok()?.records.iter().find(|r|r.id==id)?.thumbnail.clone()?};
+    match output_state(Path::new(&reference.output)){OutputState::Unavailable=>{},OutputState::Present(size,modified) if size==reference.size&&modified==reference.modified=>{},_=>return None}
+    read_cached(&cache_root(app).ok()?,&reference.key)
+}
+fn reconcile_preview(app:&tauri::AppHandle,id:&str)->Result<crate::preview::Thumbnail>{
+    let state=app.state::<Runtime>();let location=location(app)?;let root=cache_root(app)?;
+    reconcile_record(&mut ||{let mut store=state.0.lock().unwrap();Ok(store.load(&location)?.records.iter().find(|r|r.id==id&&r.status=="completed").cloned())},&root,&mut |reference|{let mut store=state.0.lock().unwrap();record_preview(&mut store,&location,id,reference)},&mut |path|{
+        {let mut store=state.0.lock().unwrap();let saved=store.load(&location)?;clean_preview_orphans(&root,&saved.records)?;}
+        let fingerprint=format!("{}:{:?}",path.to_string_lossy(),output_state(path));
+        if PREVIEW_FAILURES.lock().unwrap().contains(&fingerprint){return Err("Preview unavailable for this output fingerprint".into());}
+        let result=(||{if crate::images::is_image_input(path){crate::preview::history_output(path,None)}
+        else if crate::engine::is_video_input(path).unwrap_or(false){let core=app.state::<crate::conversion::Runtime>();let engines=core.core.engines()?;crate::preview::history_output(path,Some(&engines))}
+        else {crate::history_shell::thumbnail(path)}})();
+        if result.is_err(){let mut failures=PREVIEW_FAILURES.lock().unwrap();if failures.len()>=500{failures.clear();}failures.insert(fingerprint);}
+        result
+    },&mut output_state)
+}
+fn reconcile_record(
+    load:&mut impl FnMut()->Result<Option<Record>>,root:&Path,
+    save:&mut impl FnMut(Option<ThumbnailReference>)->Result<()>,
+    generate:&mut impl FnMut(&Path)->Result<crate::preview::Thumbnail>,
+    probe:&mut impl FnMut(&Path)->OutputState,
+)->Result<crate::preview::Thumbnail>{
+    let record=load()?.ok_or("Record unavailable")?;
+    if let Some(reference)=&record.thumbnail {
+        match probe(Path::new(&reference.output)) {
+            OutputState::Unavailable=>return read_cached(root,&reference.key).ok_or("Output temporarily unavailable".into()),
+            OutputState::Present(size,modified) if size==reference.size&&modified==reference.modified=>{if let Some(image)=read_cached(root,&reference.key){return Ok(image);}},
+            _=>{cache_op(root,crate::history_cache::Change::Remove{key:reference.key.clone()})?;save(None)?;},
+        }
+    }
+    let candidates:Vec<_>=if record.published_files.is_empty(){record.output.iter().map(|path|(path.clone(),None)).collect()}else{record.published_files.iter().map(|f|(f.path.clone(),Some((f.size,f.modified)))).collect()};
+    if record.thumbnail.is_none() && !candidates.is_empty() && candidates.iter().all(|(path,_)|probe(Path::new(path))==OutputState::Missing){cache_op(root,crate::history_cache::Change::Remove{key:record.id.clone()})?;}
+    for (path,published) in candidates.into_iter().take(32) {
+        let OutputState::Present(size,modified)=probe(Path::new(&path)) else{continue;};
+        if record.thumbnail.is_none() && published.is_some_and(|fingerprint|fingerprint!=(size,modified)){cache_op(root,crate::history_cache::Change::Remove{key:record.id.clone()})?;}
+        // Recover existing native/legacy copies only when their publication
+        // fingerprint is still current. Otherwise generate from the local output.
+        let image=if record.thumbnail.is_none()&&published==Some((size,modified)){read_cached(root,&record.id).map(Ok).unwrap_or_else(||generate(Path::new(&path)))}else{generate(Path::new(&path))};
+        let Ok(image)=image else{continue;};
+        if probe(Path::new(&path))!=OutputState::Present(size,modified){continue;}
+        if load()?.is_none(){return Err("Record removed while generating".into());}
+        write_preview(root,&record.id,image)?;
+        let reference=ThumbnailReference{key:record.id.clone(),output:path,size,modified};
+        // A separate field update merges against the latest native record; late
+        // append/progress snapshots can never replace this reference.
+        save(Some(reference))?;
+        return read_cached(root,&record.id).ok_or("Cached preview unreadable".into());
+    }
+    Err("No available local output preview".into())
+}
+fn clean_preview_orphans(root:&Path,records:&[Record])->Result<()> {
+    let keep:std::collections::HashSet<_>=records.iter().flat_map(|r|[r.id.clone(),r.thumbnail.as_ref().map(|t|t.key.clone()).unwrap_or_else(||r.id.clone())]).collect();
+    if !root.exists(){return Ok(());}
+    for entry in std::fs::read_dir(root).map_err(|e|e.to_string())?.take(2048).flatten(){
+        let path=entry.path();
+        if path.file_name().is_some_and(|n|n.to_string_lossy().starts_with("thumbnail-write-")) {crate::history_cache::safe(&path)?;if path.is_file(){std::fs::remove_file(&path).map_err(|e|e.to_string())?;}continue;}
+        let Some(key)=path.file_stem().and_then(|k|k.to_str()) else{continue;};
+        if path.extension().is_some_and(|e|e=="png"||e=="json") && !keep.contains(key) && !key.is_empty() && key.len()<=100 && key.bytes().all(|b|b.is_ascii_alphanumeric()||b==b'-') {
+            cache_op(root,crate::history_cache::Change::Remove{key:key.into()})?;
+        }
+    }Ok(())
+}
+fn schedule_previews(app:&tauri::AppHandle){
+    use std::sync::atomic::Ordering::SeqCst;
+    PREVIEW_DIRTY.store(true,SeqCst);
+    if PREVIEW_RUNNING.swap(true,SeqCst){return;}
+    let app=app.clone();tauri::async_runtime::spawn_blocking(move||{
+        loop {
+            PREVIEW_DIRTY.store(false,SeqCst);
+            let ids={let state=app.state::<Runtime>();let mut store=state.0.lock().unwrap();location(&app).and_then(|path|store.load(&path)).map(|saved|saved.records.iter().filter(|r|r.status=="completed").map(|r|r.id.clone()).collect::<Vec<_>>()).unwrap_or_default()};
+            for id in ids.into_iter().take(500){
+                {let _serial=PREVIEW_SERIAL.lock().unwrap();let _=reconcile_preview(&app,&id);}
+                use tauri::Emitter;let _=app.emit("history-preview-ready",&id);
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            {let _serial=PREVIEW_SERIAL.lock().unwrap();let state=app.state::<Runtime>();let mut store=state.0.lock().unwrap();if let Ok(path)=location(&app){if let Ok(saved)=store.load(&path){if let Ok(root)=cache_root(&app){let _=clean_preview_orphans(&root,&saved.records);}}}}
+            if !PREVIEW_DIRTY.swap(false,SeqCst){break;}
+        }
+        PREVIEW_RUNNING.store(false,SeqCst);
+        if PREVIEW_DIRTY.load(SeqCst){schedule_previews(&app);}
+    });
+}
+pub(crate) fn preview_cache_request(app:&tauri::AppHandle,change:crate::history_cache::Change)->Result<serde_json::Value>{
+    if let crate::history_cache::Change::Get{key}=&change {if let Some(image)=fast_preview(app,key){let hash=image.data_url.bytes().fold(2166136261u32,|h,b|(h^b as u32).wrapping_mul(16777619));return Ok(serde_json::json!({"key":key,"image":{"dataUrl":image.data_url,"width":image.width,"height":image.height},"hash":hash,"bytes":image.data_url.len()*2,"at":0}));}}
+    let _serial=PREVIEW_SERIAL.lock().map_err(|_|"Preview worker unavailable")?;
+    let root=cache_root(app)?;
+    match change {
+        crate::history_cache::Change::Put{row}=>{
+            let state=app.state::<Runtime>();let mut store=state.0.lock().unwrap();let location=location(app)?;
+            let record=store.load(&location)?.records.iter().find(|r|r.id==row.key&&r.status=="completed").cloned().ok_or("Record unavailable")?;
+            if record.thumbnail.is_some(){return Ok(serde_json::Value::Null);}
+            clean_preview_orphans(&root,&store.load(&location)?.records)?;
+            let output=record.published_files.iter().find(|p|output_state(Path::new(&p.path))==OutputState::Present(p.size,p.modified)).ok_or("Output unavailable or changed")?;
+            write_preview(&root,&record.id,crate::preview::Thumbnail{data_url:row.image.data_url,width:row.image.width,height:row.image.height,source_width:None,source_height:None})?;
+            record_preview(&mut store,&location,&record.id,Some(ThumbnailReference{key:record.id.clone(),output:output.path.clone(),size:output.size,modified:output.modified}))?;
+            Ok(serde_json::Value::Null)
+        },
+        crate::history_cache::Change::Get{key}=>{
+            let image=reconcile_preview(app,&key)?;let data_url=image.data_url;
+            let hash=data_url.bytes().fold(2166136261u32,|hash,b|(hash^b as u32).wrapping_mul(16777619));
+            Ok(serde_json::json!({"key":key,"image":{"dataUrl":data_url,"width":image.width,"height":image.height},"hash":hash,"bytes":data_url.len()*2,"at":0}))
+        },
+        crate::history_cache::Change::Remove{key}=>{
+            let state=app.state::<Runtime>();let mut store=state.0.lock().unwrap();if store.load(&location(app)?)?.records.iter().any(|r|r.id==key||r.thumbnail.as_ref().is_some_and(|t|t.key==key)){return Ok(serde_json::Value::Null);}
+            cache_op(&root,crate::history_cache::Change::Remove{key})
+        },
+        op=>cache_op(&root,op),
+    }
+}
+
+#[cfg(test)]
+mod thumbnail_tests {
+    use super::*;
+    use std::cell::RefCell;
+    fn setup()->(tempfile::TempDir,PathBuf,PathBuf){
+        let root=Path::new(env!("CARGO_MANIFEST_DIR")).join("target/history-persistence-fixtures");std::fs::create_dir_all(&root).unwrap();
+        let dir=tempfile::tempdir_in(root).unwrap();let history=dir.path().join("history-v1.json");let cache=dir.path().join("history-thumbnails-v1");
+        let output=dir.path().join("Published 王's image.png");image::RgbaImage::from_pixel(640,360,image::Rgba([30,70,100,255])).save(&output).unwrap();
+        let record=Record{id:"persistent-job".into(),task:"Converter".into(),title:"Generated fixture".into(),status:"completed".into(),started_at:1,finished_at:2,summary:"PNG".into(),source:"source.png".into(),output:Some(output.to_string_lossy().into()),published_files:publication_files(&output),failure:None,category:"image".into(),thumbnail:None};
+        Store::default().change(&history,Change::Append{record}).unwrap();(dir,history,cache)
+    }
+    fn run(history:&Path,cache:&Path,generate:&mut impl FnMut(&Path)->Result<crate::preview::Thumbnail>,probe:&mut impl FnMut(&Path)->OutputState)->Result<crate::preview::Thumbnail>{
+        let state=RefCell::new(Store::default());
+        reconcile_record(&mut ||Ok(state.borrow_mut().load(history)?.records.first().cloned()),cache,&mut |reference|record_preview(&mut state.borrow_mut(),history,"persistent-job",reference),generate,probe)
+    }
+    fn local(path:&Path)->Result<crate::preview::Thumbnail>{crate::preview::history_output(path,None)}
+    #[test]
+    fn persistence_child(){
+        let Some(root)=std::env::var_os("CLIPCLIPGO_PERSISTENCE_CHILD") else{return;};let root=PathBuf::from(root);
+        assert!(root.canonicalize().unwrap().starts_with(Path::new(env!("CARGO_MANIFEST_DIR")).join("target/history-persistence-fixtures").canonicalize().unwrap()));
+        let history=root.join("history-v1.json");let cache=root.join("history-thumbnails-v1");
+        let image=if std::env::var("CLIPCLIPGO_PERSISTENCE_MODE").unwrap()=="create"{run(&history,&cache,&mut local,&mut output_state).unwrap()}
+            else {run(&history,&cache,&mut |_|panic!("Restart must read the saved PNG, not generate"),&mut output_state).unwrap()};
+        let mut store=Store::default();let saved=store.load(&history).unwrap();let reference=saved.records[0].thumbnail.as_ref().unwrap();assert!(cache.join(format!("{}.png",reference.key)).is_file());
+        assert_eq!((image.width,image.height),(320,180));
+        let row=cache_op(&cache,crate::history_cache::Change::Get{key:reference.key.clone()}).unwrap();
+        std::fs::write(root.join("restored-presentation.json"),serde_json::to_vec(&row).unwrap()).unwrap();
+    }
+    #[test]
+    fn separate_process_record_png_and_presentation_restore(){
+        let (dir,history,cache)=setup();
+        for mode in ["create","restore"] {
+            let child=std::process::Command::new(std::env::current_exe().unwrap()).args(["--exact","history::thumbnail_tests::persistence_child","--nocapture"])
+                .env("CLIPCLIPGO_PERSISTENCE_CHILD",dir.path()).env("CLIPCLIPGO_PERSISTENCE_MODE",mode).output().unwrap();
+            assert!(child.status.success(),"{} {}",String::from_utf8_lossy(&child.stdout),String::from_utf8_lossy(&child.stderr));
+        }
+        let mut store=Store::default();let saved=store.load(&history).unwrap();assert!(saved.records[0].thumbnail.is_some());
+        // A late append without the reference cannot overwrite the separate native field.
+        let mut late=saved.records[0].clone();late.thumbnail=None;store.change(&history,Change::Append{record:late}).unwrap();assert!(store.load(&history).unwrap().records[0].thumbnail.is_some());
+        if let Some(output)=std::env::var_os("CLIPCLIPGO_THUMBNAIL_FIXTURE") {
+            let output=PathBuf::from(output);assert!(output.parent().unwrap().canonicalize().unwrap().starts_with(Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().canonicalize().unwrap()));
+            std::fs::copy(dir.path().join("restored-presentation.json"),output).unwrap();
+        }
+        // Orphan/incomplete writes are removed while referenced PNGs survive.
+        std::fs::write(cache.join("orphan.png"),b"interrupted").unwrap();std::fs::write(cache.join("thumbnail-write-interrupted"),b"partial").unwrap();
+        clean_preview_orphans(&cache,&store.load(&history).unwrap().records).unwrap();assert!(!cache.join("orphan.png").exists());assert!(!cache.join("thumbnail-write-interrupted").exists());assert!(cache.join("persistent-job.png").exists());
+        store.change(&history,Change::Clear).unwrap();clean_preview_orphans(&cache,&[]).unwrap();assert!(!cache.join("persistent-job.png").exists());
+    }
+    #[test]
+    fn changed_missing_corrupt_and_temporary_access(){
+        let (dir,history,cache)=setup();run(&history,&cache,&mut local,&mut output_state).unwrap();
+        // Simulated access-denied/disconnected metadata, not a missing file.
+        run(&history,&cache,&mut |_|panic!("Unavailable output must retain existing cache"),&mut |_|OutputState::Unavailable).unwrap();assert!(cache.join("persistent-job.png").exists());
+        let output=dir.path().join("Published 王's image.png");image::RgbaImage::from_pixel(400,400,image::Rgba([100,0,0,255])).save(&output).unwrap();
+        let mut generated=0;let image=run(&history,&cache,&mut |path|{generated+=1;local(path)},&mut output_state).unwrap();assert_eq!(generated,1);assert_eq!((image.width,image.height),(240,240));
+        std::fs::write(cache.join("persistent-job.png"),b"corrupt").unwrap();assert!(run(&history,&cache,&mut local,&mut output_state).is_ok());
+        std::fs::remove_file(output).unwrap();assert!(run(&history,&cache,&mut local,&mut output_state).is_err());assert!(!cache.join("persistent-job.png").exists());
+        let mut store=Store::default();assert!(store.load(&history).unwrap().records[0].thumbnail.is_none());assert_eq!(store.load(&history).unwrap().records[0].status,"completed");
+    }
+    #[test]
+    fn removal_during_generation_and_multioutput_recovery(){
+        let (dir,history,cache)=setup();
+        let state=RefCell::new(Store::default());
+        let result=reconcile_record(&mut ||Ok(state.borrow_mut().load(&history)?.records.first().cloned()),&cache,&mut |reference|record_preview(&mut state.borrow_mut(),&history,"persistent-job",reference),&mut |path|{let image=local(path)?;state.borrow_mut().change(&history,Change::Clear).unwrap();Ok(image)},&mut output_state);assert!(result.is_err());assert!(!cache.join("persistent-job.png").exists());
+        let (_other_dir,other_history,other_cache)=setup();
+        let mut store=Store::default();let mut record=store.load(&other_history).unwrap().records[0].clone();
+        let second=other_history.parent().unwrap().join("second.png");image::RgbaImage::from_pixel(20,30,image::Rgba([0,100,0,255])).save(&second).unwrap();record.published_files.extend(publication_files(&second));record.output=Some(other_history.parent().unwrap().to_string_lossy().into());
+        store.change(&other_history,Change::Clear).unwrap();record.id="multi-output".into();store.change(&other_history,Change::Append{record:record.clone()}).unwrap();
+        let state=RefCell::new(store);
+        let mut load=||Ok(state.borrow_mut().load(&other_history)?.records.first().cloned());
+        let mut save=|reference|record_preview(&mut state.borrow_mut(),&other_history,"multi-output",reference);
+        reconcile_record(&mut load,&other_cache,&mut save,&mut local,&mut output_state).unwrap();
+        let saved=state.borrow_mut().load(&other_history).unwrap().clone();let mut recycled=0;
+        let failure=recycle_outputs(&saved.records[0],&saved,|path|{recycled+=1;if recycled==1 {std::fs::remove_file(path).map_err(|e|e.to_string())}else{Err("Simulated locked second output".into())}});
+        assert!(failure.is_err());assert!(second.is_file());assert_eq!(state.borrow_mut().load(&other_history).unwrap().records.len(),1);
+        let image=reconcile_record(&mut load,&other_cache,&mut save,&mut local,&mut output_state).unwrap();assert_eq!((image.width,image.height),(160,240));assert_eq!(load().unwrap().unwrap().thumbnail.unwrap().output,second.to_string_lossy());
+        // The unrelated first fixture's source/output paths were never cache cleanup targets.
+        assert!(dir.path().is_dir());
+    }
+    #[test]
+    fn downloaded_video_recovers_a_local_frame_without_queue_or_network(){
+        use crate::process::Runner;
+        let (_dir,history,cache)=setup();let (ffmpeg,ffprobe)=crate::bundled::test_sidecars().unwrap();
+        let control=crate::process::Control::default();let runner=crate::process::NativeRunner;
+        let engines=crate::engine::inspect_engines(ffmpeg,ffprobe,None,&runner,&control).unwrap();
+        let output=history.parent().unwrap().join("downloaded fixture.mp4");
+        let mut args=["-hide_banner","-nostdin","-loglevel","error","-f","lavfi","-i","testsrc=size=96x64:rate=4","-t","1","-an","-c:v","libx264","-pix_fmt","yuv420p"].map(String::from).to_vec();args.push(output.to_string_lossy().into());
+        let generated=runner.run(&engines.ffmpeg,&args,&control,Some(std::time::Duration::from_secs(15)),None).unwrap();assert!(generated.success,"{}",generated.stderr);
+        let mut store=Store::default();let mut record=store.load(&history).unwrap().records[0].clone();store.change(&history,Change::Clear).unwrap();record.id="persistent-job".into();record.output=Some(output.to_string_lossy().into());record.task="Downloader".into();record.category="video".into();record.published_files=publication_files(&output);
+        // Clear preserves seen IDs by design, so use another independent native store file.
+        let history=history.with_file_name("video-history.json");Store::default().change(&history,Change::Append{record}).unwrap();
+        let image=run(&history,&cache,&mut |path|crate::preview::history_output(path,Some(&engines)),&mut output_state).unwrap();assert!(image.width<=320&&image.height<=240);assert!(cache.join("persistent-job.png").is_file());
+        run(&history,&cache,&mut |_|panic!("Cached video frame must survive service recreation"),&mut output_state).unwrap();
+    }
+
 }

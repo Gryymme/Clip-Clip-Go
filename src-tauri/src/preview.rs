@@ -199,6 +199,13 @@ fn video_preview(
     }
     Err("No preview frame could be generated. Conversion is still available.".into())
 }
+// Native History outputs have already been selected from stored publication metadata.
+pub(crate) fn history_output(path:&Path,engines:Option<&Engines>)->Result<Thumbnail>{
+    let control=Control::default();
+    if crate::images::is_image_input(path){image_preview(path,&control)}
+    else if let Some(engines)=engines {video_preview(path,engines,&control,&NativeRunner)}
+    else {Err("No local preview generator".into())}
+}
 #[tauri::command]
 pub async fn generate_preview(
     state: tauri::State<'_, crate::conversion::Runtime>,

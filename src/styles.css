@@ -413,21 +413,22 @@ summary,a{transition:color var(--motion-fast),background-color var(--motion-fast
 :root { --color-dialog-background: #181818; --color-menu-background: #181818; }
 :root[data-theme=light] { --color-dialog-background: #fafafa; --color-menu-background: #fafafa; }
 :root[data-glass] {
-  --color-background: rgb(24 24 24 / .80);
-  --color-sidebar: rgb(32 32 32 / .78);
-  --color-surface: rgb(36 36 36 / .80);
+  --color-background: rgb(24 24 24 / .75);
+  --color-sidebar: rgb(32 32 32 / .60);
+  --color-surface: rgb(36 36 36 / .64);
   --color-border: rgb(255 255 255 / .10);
-  --color-description: #b8b8b8;
+  --color-description: #c6c6c6;
   --color-dialog-background: rgb(24 24 24 / .72);
   --color-dialog-border: rgb(255 255 255 / .16);
   --color-dialog-veil: rgb(0 0 0 / .28);
 }
 :root[data-theme=light][data-glass] {
-  --color-background: rgb(250 250 250 / .84);
-  --color-sidebar: rgb(238 238 238 / .78);
-  --color-surface: rgb(255 255 255 / .82);
+  --scrollbar-thumb: #999999;
+  --color-background: rgb(250 250 250 / .74);
+  --color-sidebar: rgb(238 238 238 / .60);
+  --color-surface: rgb(255 255 255 / .64);
   --color-border: rgb(0 0 0 / .09);
-  --color-description: #535353;
+  --color-description: #454545;
   --color-dialog-background: rgb(250 250 250 / .78);
   --color-dialog-border: rgb(0 0 0 / .16);
   --color-dialog-veil: rgb(0 0 0 / .16);
@@ -473,5 +474,11 @@ button :is(strong,b),h1 :is(strong,b),h2 :is(strong,b),h3 :is(strong,b) { font-w
 h3.file-name { font-weight:var(--weight-medium); }
 button[aria-busy=true]:enabled:active:not(:focus-visible),button[aria-busy=true]:enabled:hover { transform:none; }
 
-.removal-output-list { display:grid; gap:var(--space-2); margin:0; padding:0; list-style:none; }
+.removal-output-list { display:grid; gap:var(--space-2); margin:0; padding:0; list-style:none; user-select:text; }
+.removal-output-list li { white-space:pre-wrap; overflow-wrap:anywhere; }
 .removal-dialog-footer { flex:0 0 auto; display:flex; flex-wrap:wrap; justify-content:flex-end; gap:var(--space-3); padding:var(--space-3) var(--space-4); }
+
+/* Queue/History real media fills one rounded frame; icons retain their own sizing. */
+.queue-card > .file-preview,.queue-thumbnail-wrap { flex:0 0 88px; inline-size:88px; block-size:80px; border-radius:var(--radius-control); overflow:hidden; }
+.queue-thumbnail-wrap > .file-preview { inline-size:100%; block-size:100%; border-radius:inherit; }
+.queue-card .file-preview :is(img,canvas) { display:block; width:100%; height:100%; max-width:none; max-height:none; flex:none; object-fit:cover; object-position:center; border-radius:inherit; }
