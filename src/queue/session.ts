@@ -45,9 +45,9 @@ export function submitConversion<T>(type: Exclude<TaskType, 'Downloader'>, title
 }
 export async function submitDownload(inspectionId: number, settings: DownloadSettings, name: string, title: string, source: string, bitmapKey?:string) {
   const snapshot = structuredClone({inspectionId, settings, name});
-  const prepared = await invoke<{ticket:number; destination:string;sourceHost:string}>('prepare_download', snapshot);
+  const prepared = await invoke<{ticket:number; destination:string;sourceHost:string;audioSummary?:string|null}>('prepare_download', snapshot);
   try {
-    const id = queue.submit({type:'Downloader', title, source, sourceHost:prepared.sourceHost, summary:`${settings.format.toUpperCase()} · ${settings.mode} · ${settings.quality}${settings.resolution?' · '+settings.resolution+'p':''}`, destination:prepared.destination, thumbnail:{category:settings.mode==='audio'?'audio':'video',bitmapKey,state:{status:'idle',path:''}}}, {
+    const id = queue.submit({type:'Downloader', title, source, sourceHost:prepared.sourceHost, summary:`${snapshot.settings.format.toUpperCase()} · ${snapshot.settings.mode} · ${snapshot.settings.quality}${snapshot.settings.resolution?' · '+snapshot.settings.resolution+'p':''}${prepared.audioSummary?' · Audio: '+prepared.audioSummary:''}`, destination:prepared.destination, thumbnail:{category:snapshot.settings.mode==='audio'?'audio':'video',bitmapKey,state:{status:'idle',path:''}}}, {
       run:(signal, update) => runNative('download', () => invoke<DownloadJob>('start_download', {ticket:prepared.ticket}), signal, update),
       dispose:() => invoke('discard_download', {ticket:prepared.ticket}),
     }, JSON.stringify(['download', snapshot, prepared.destination]));

@@ -1,3 +1,4 @@
+import Disclosure from '../components/Disclosure';
 import {displayPathText} from '../pathDisplay';
 import {useRef} from 'react';
 import {DropSelection,EmptySelectionCard} from './SelectionCard';
@@ -34,9 +35,9 @@ export default function MergePdf({conversion:c,selecting}:{conversion:Conversion
     <section className="workflow-section" aria-labelledby="merge-options-heading">
       <h2 id="merge-options-heading">Page preservation</h2>
       <p className="field-help">Original page sizes, orientation and content are retained without rasterization.</p>
-      <details className="supported-inputs field-help"><summary>PDF requirements and limitations</summary><p>Encrypted, password-protected, unreadable and unsupported PDFs cannot be merged. Page annotations and direct web links may carry over. Internal page-link destinations are not retained. Named links, forms, bookmarks, attachments, layers, accessibility tags and digital signatures are not guaranteed. Check important documents after merging. PDF actions are never executed and remote resources are never fetched during processing.</p></details>
+      <Disclosure className="supported-inputs field-help"><summary>PDF requirements and limitations</summary><p>Encrypted, password-protected, unreadable and unsupported PDFs cannot be merged. Page annotations and direct web links may carry over. Internal page-link destinations are not retained. Named links, forms, bookmarks, attachments, layers, accessibility tags and digital signatures are not guaranteed. Check important documents after merging. PDF actions are never executed and remote resources are never fetched during processing.</p></Disclosure>
     </section>
-    {c.error && <p className="selection-error" role="alert">{displayPathText(c.error)}</p>}
+    {c.error && <div className="process-status" role="alert"><p className="selection-error">{displayPathText(c.error)}</p></div>}
     <section className="destination-section workflow-section" aria-labelledby="merge-destination-heading">
       <h2 id="merge-destination-heading">Destination</h2>
       <div className="destination-row"><p className="field-help" id="merge-destination-help">{c.queueBusy?'Choose a destination to add this configured task to the queue.':'Choose a new filename in the Save dialog. Originals and existing files are protected.'}</p><button type="button" className="button button-primary" aria-describedby="merge-destination-help" disabled={!c.canMerge} onClick={()=>void c.startMerge()}>{c.starting?'Preparing…':c.queueBusy?'Add to queue':'Merge PDF'}</button></div>

@@ -26,5 +26,6 @@ test('GIF is video-only and stays selected through compatible replacements and j
   assert.equal(choose(state,'source.mov').output,'gif');
   assert.equal(choose(state,'source.mp3').output,'mp3');
   assert.equal(isCompatible('png','gif'),false);assert.equal(isCompatible('mp3','gif'),false);
-  assert.match(outputHelp('mp4','gif'),/Loops continuously/);assert.match(outputHelp('mp4','gif'),/no audio/);assert.match(outputHelp('mp4','gif'),/large files/);
+  // GIF guidance lives beside its controls; the generic format helper stays empty.
+  assert.equal(outputHelp('mp4','gif'),'');
 });

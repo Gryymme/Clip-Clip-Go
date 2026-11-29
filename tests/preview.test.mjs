@@ -28,7 +28,8 @@ test('a disposed preview ignores completion and rejection',async()=>{
  let finish;const states=[];const requests=previewRequests(()=>new Promise(resolve=>{finish=resolve;}),async()=>{});
  requests.start('removed.png',s=>states.push(s));requests.stop();finish(image);await flush();assert.equal(states.length,1);
 });
-test('navigation exposes two independent conversion destinations without changing identifiers',()=>{
- assert.deepEqual(pages.map(p=>p.name),['Downloader','Converter','Images to PDF','Queue','History','Settings']);
- assert.equal(isConversionPage('Images to PDF'),true);assert.equal(isConversionPage('Converter'),true);assert.equal(isConversionPage('History'),false);
+test('navigation starts with History and exposes all independent conversion destinations',()=>{
+ assert.deepEqual(pages.map(p=>p.name),['History','Queue','Downloader','Converter','Images to PDF','Merge PDF','Settings']);
+ for(const page of ['Converter','Images to PDF','Merge PDF'])assert.equal(isConversionPage(page),true);
+ assert.equal(isConversionPage('History'),false);
 });

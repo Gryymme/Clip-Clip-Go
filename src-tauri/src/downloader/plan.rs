@@ -10,6 +10,8 @@ pub struct Settings {
     pub format: String,
     pub video_source: String,
     pub audio_source: String,
+    #[serde(default)]
+    pub audio_track: Option<String>,
     pub resolution: Option<u32>,
     pub fps: Option<u32>,
     pub video_encoder: String,
@@ -59,9 +61,11 @@ pub fn encoder_codec(id: &str) -> &str {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Plan {
+    pub recommended_format: Option<String>,
     pub sources: Vec<String>,
     pub video_source: Option<String>,
     pub audio_source: Option<String>,
+    pub audio_track: Option<super::audio::Track>,
     pub video_encoder: Option<String>,
     pub audio_encoder: Option<String>,
     pub copy_video: bool,
@@ -71,22 +75,42 @@ pub struct Plan {
     pub uncertain: bool,
     pub summary: String,
 }
+// Uses precisely the streams selected by sources(); container preference never selects audio.
+fn recommended_format(video: Option<&Format>, audio: Option<&Format>, s: &Settings, engines: &Engines) -> Option<String> {
+    let v = video?;
+    if s.quality != "preserve" || s.resolution.is_some() || s.fps.is_some()
+        || s.audio_kbps.is_some() || s.sample_rate.is_some() || s.channels.is_some()
+        || [Some(v), audio].into_iter().flatten().any(|f| f.uncertain)
+    { return None; }
+    let compatible = |c: &Container| {
+        let copies = |codec: Option<&str>, allowed: &[String], encoders: &[String], request: &str| {
+            codec.is_some_and(|codec| allowed.iter().any(|x| x == codec)
+                && (request == "auto" || encoder_codec(request) == codec
+                    && encoders.iter().any(|x| x == request) && engines.encoders.contains(request)))
+        };
+        !c.video.is_empty() && copies(v.vcodec.as_deref(), &c.copy_video, &c.video, &s.video_encoder)
+            && audio.is_none_or(|a| copies(a.acodec.as_deref(), &c.copy_audio, &c.audio, &s.audio_encoder))
+    };
+    let containers = serde_json::from_str::<Contract>(CONTRACT).unwrap().containers;
+    // Inspected stream container first; this does not identify the uploaded file's container.
+    containers.iter().find(|c| c.id == v.ext && compatible(c))
+        .or_else(|| containers.iter().find(|c| c.id == s.format && compatible(c)))
+        .or_else(|| containers.iter().find(|c| compatible(c)))
+        .map(|c| c.id.clone())
+}
 fn best<'a>(items: impl Iterator<Item = &'a Format>, video: bool) -> Option<&'a Format> {
     items.max_by(|a, b| {
-        let key = |f: &Format| {
-            if video {
-                (
+        if video {
+            let key = |f: &Format| (
                     f.height.unwrap_or(0),
                     f.fps.unwrap_or(0.0),
                     f.bitrate.unwrap_or(0.0),
-                )
-            } else {
-                (u32::from(!f.video), 0.0, f.bitrate.unwrap_or(0.0))
-            }
-        };
-        key(a)
-            .partial_cmp(&key(b))
-            .unwrap_or(std::cmp::Ordering::Equal)
+                );
+            key(a).partial_cmp(&key(b)).unwrap_or(std::cmp::Ordering::Equal)
+        } else {
+            let key=|f:&Format| (f.audio_details.preference.unwrap_or(-1.0),!f.video,f.audio_details.quality.unwrap_or(-1.0),f.audio_details.source_preference.unwrap_or(-1.0),f.bitrate.unwrap_or(0.0),f.audio_details.rank);
+            key(a).partial_cmp(&key(b)).unwrap_or(std::cmp::Ordering::Equal)
+        }
     })
 }
 pub fn sources<'a>(
@@ -112,9 +136,10 @@ pub fn sources<'a>(
         if s.audio_source == "none" {
             None
         } else if s.audio_source == "auto" {
-            video.filter(|v| v.audio || v.uncertain).or_else(|| {
+            let track=super::audio::select(media,s.audio_track.as_deref(),None)?;
+            video.filter(|v| (v.audio || v.uncertain) && v.audio_track.as_ref()==Some(&track.id)).or_else(|| {
                 best(
-                    media.formats.iter().filter(|f| f.audio || f.uncertain),
+                    media.formats.iter().filter(|f| (f.audio || f.uncertain) && f.audio_track.as_ref()==Some(&track.id)),
                     false,
                 )
             })
@@ -123,7 +148,8 @@ pub fn sources<'a>(
                 media
                     .formats
                     .iter()
-                    .find(|f| f.id == s.audio_source && (f.audio || f.uncertain))
+                    .find(|f| f.id == s.audio_source && (f.audio || f.uncertain)
+                        && s.audio_track.as_ref().is_none_or(|track|f.audio_track.as_ref()==Some(track)))
                     .ok_or("The selected audio source is unavailable. Inspect the link again.")?,
             )
         }
@@ -351,6 +377,7 @@ pub fn build(media: &Media, s: &Settings, engines: &Engines) -> Result<Plan> {
                 || codec_change(a.acodec.as_deref(), &c.copy_audio, &s.audio_encoder))
     });
     let mut parts = vec![format!("Output: {}", s.format.to_uppercase())];
+    let audio_track=audio.and_then(|f|media.audio_tracks.iter().find(|t|Some(&t.id)==f.audio_track.as_ref())).cloned();
     if s.mode == "video" {
         if let Some(h) = s.resolution.or_else(|| video.and_then(|v| v.height)) {
             parts.push(format!("{h}p"));
@@ -366,11 +393,17 @@ pub fn build(media: &Media, s: &Settings, engines: &Engines) -> Result<Plan> {
     } else if !conversion && !uncertain {
         parts.push("stream copy / remux".into());
     }
+    if let Some(track)=&audio_track {
+        let fallback=media.default_audio_track.as_ref()==Some(&track.id) && !track.original && !track.is_default;
+        parts.push(format!("Audio: {}{}",track.summary(),if fallback {" · Source default"} else {""}));
+    }
     let summary = parts.join(" · ");
     Ok(Plan {
+        recommended_format: recommended_format(video, audio, s, engines),
         sources: ids.clone(),
         video_source: video.map(|f| f.id.clone()),
         audio_source: audio.map(|f| f.id.clone()),
+        audio_track,
         video_encoder,
         audio_encoder,
         copy_video,
@@ -391,6 +424,7 @@ pub fn bound_settings(s: &Settings, p: &Plan) -> Settings {
     if let Some(id) = &p.audio_source {
         bound.audio_source = id.clone();
     }
+    bound.audio_track=p.audio_track.as_ref().map(|t|t.id.clone());
     bound
 }
 pub fn reconcile(media: &Media, s: &Settings, p: &Plan, engines: &Engines) -> Result<Plan> {
@@ -408,6 +442,11 @@ pub fn reconcile(media: &Media, s: &Settings, p: &Plan, engines: &Engines) -> Re
             }) {
                 return Err(format!("The site's streams changed: selected {} stream {id} is absent from its downloaded file. Inspect the link again.",if video{"video"}else{"audio"}));
             }
+        }
+    }
+    if let Some(track)=&p.audio_track {
+        if media.formats.iter().find(|f|Some(&f.id)==p.audio_source.as_ref()).and_then(|f|f.audio_track.as_ref())!=Some(&track.id) {
+            return Err("The selected audio track changed. Inspect the link and select it again.".into());
         }
     }
     build(media, &bound_settings(s, p), engines)
@@ -540,6 +579,9 @@ pub fn ffmpeg_args(
         args.push("-an".into());
     }
     args.extend(["-sn", "-dn", "-map_metadata", "-1", "-map_chapters", "-1"].map(String::from));
+    if let Some(language)=p.audio_track.as_ref().and_then(|t|t.language.as_deref()).and_then(super::audio::language_tag) {
+        args.extend(["-metadata:s:a:0".into(),format!("language={language}")]);
+    }
     if matches!(s.format.as_str(), "mp4" | "m4a") {
         args.extend(["-movflags", "+faststart"].map(String::from));
     }

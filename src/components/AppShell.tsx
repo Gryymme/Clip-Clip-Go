@@ -6,10 +6,28 @@ import WindowHeader from './WindowHeader';
 import BrandMark from './BrandMark';
 export default function AppShell({ activePage, onNavigate, children }: { activePage: PageName; onNavigate: (page: PageName) => void; children: ReactNode }) {
   const navigation=useRef<HTMLElement>(null),highlight=useRef<HTMLDivElement>(null);
+  const content=useRef<HTMLDivElement>(null),previousPage=useRef(activePage);
+  useLayoutEffect(()=>{
+    if(previousPage.current===activePage)return;
+    previousPage.current=activePage;
+    if(document.documentElement.dataset.startup&&document.documentElement.dataset.startup!=='ready')return;
+    const reduced=matchMedia('(prefers-reduced-motion: reduce)');
+    if(reduced.matches)return;
+    const easing='cubic-bezier(.2,.8,.2,1)';
+    const animations=[
+      content.current?.animate([{transform:'translateY(10px)'},{transform:'translateY(0)'}],{duration:720,easing}),
+      content.current?.animate([{opacity:0},{opacity:1}],{duration:420,easing}),
+    ];
+    const cancel=()=>animations.forEach(animation=>animation?.cancel());
+    const preference=()=>{if(reduced.matches)cancel();};
+    reduced.addEventListener('change',preference);
+    return()=>{cancel();reduced.removeEventListener('change',preference);};
+  },[activePage]);
   useLayoutEffect(()=>{
     const nav=navigation.current,bar=highlight.current;if(!nav||!bar)return;
     return trackNavigationHighlight(nav,bar);
   },[]);
+  useLayoutEffect(()=>{window.dispatchEvent(new Event('clipclipgo:shell-ready'));},[]);
   return <div className="app-shell">
     <a className="skip-link" href="#main-content">Skip to content</a>
     <WindowHeader />
@@ -24,7 +42,7 @@ export default function AppShell({ activePage, onNavigate, children }: { activeP
       <footer className="sidebar-footer"><p className="brand-attribution">GRYYMME © {new Date().getFullYear()}</p></footer>
     </aside>
     <main key={activePage} id="main-content" tabIndex={-1} aria-label={activePage}>
-      <div className="workspace"><header className="page-header"><h1>{activePage}</h1></header>{children}</div>
+      <div className="workspace"><header className="page-header"><h1>{activePage}</h1></header><div ref={content} className="page-content">{children}</div></div>
     </main>
   </div>;
 }

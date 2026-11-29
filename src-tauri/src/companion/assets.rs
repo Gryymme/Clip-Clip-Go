@@ -17,8 +17,15 @@ pub const FILES: &[&str] = &[
     "popup.js",
     "popup-state.js",
     "popup-view.js",
+    "popup-settings.js",
+    "theme.js",
+    "site-access.js",
+    "diagnostics.js",
+    "disclosures.js",
     "preview.js",
     "popup.css",
+    "icons/logo-light.svg",
+    "icons/logo-dark.svg",
     "fonts/Montserrat-Variable.ttf",
     "fonts/OFL.txt",
 ];
@@ -29,11 +36,13 @@ pub struct ExtensionFolder {
     pub source: String,
 }
 pub fn validate(folder: &Path) -> Result<PathBuf> {
+    super::windows::no_reparse(folder)?;
     if folder.file_name().is_none_or(|n| n != "extension") || !folder.is_absolute() {
         return Err("The app-owned extension folder is invalid.".into());
     }
     for name in FILES {
         let path = folder.join(name);
+        super::windows::no_reparse(&path)?;
         let m = std::fs::symlink_metadata(&path)
             .map_err(|_| "The packaged extension is incomplete. Repair ClipClipGO.")?;
         if !m.is_file() || m.file_type().is_symlink() || m.len() == 0 {
@@ -120,6 +129,13 @@ mod tests {
             super::super::windows::readable_path(&extension.canonicalize().unwrap())
         );
         assert_eq!(found.source, "installation");
+        for name in FILES {
+            let path = extension.join(name);
+            let bytes = std::fs::read(&path).unwrap();
+            std::fs::remove_file(&path).unwrap();
+            assert!(resolve(&app, Some(&source)).is_err(), "Missing {name} accepted");
+            std::fs::write(path, bytes).unwrap();
+        }
         assert_eq!(
             plan(Action::CopyFolder, &found),
             Operation::Clipboard(found.path.to_string_lossy().into_owned())

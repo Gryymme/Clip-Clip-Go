@@ -69,6 +69,7 @@ fn session_queue_download_snapshot_survives_later_inspection_and_folder_changes(
 }
 mod browser;
 mod pipeline;
+mod audio_tracks;
 use std::{
     fs,
     io::{Read, Write},
@@ -123,7 +124,9 @@ fn incomplete_metadata_summary_distinguishes_unknown_from_confirmed_encoding() {
         .unwrap();
         let p = plan::build(&m, &s, &e).unwrap();
         assert!(p.uncertain);
-        assert_eq!(p.summary, "Output: MP4");
+        assert!(p.summary.starts_with("Output: MP4"));
+        assert!(p.summary.contains("Unknown language") && p.summary.contains("Source default"));
+        assert!(!p.summary.contains("Original"));
         assert!(p.conversion, "Conservative execution must remain intact");
         s.quality = "high".into();
         assert!(plan::build(&m, &s, &e)
@@ -900,6 +903,7 @@ fn actual_available_encoders_and_rejected_output_validation() {
     media.duration = number(&doc["format"]["duration"]);
     media.formats.truncate(1);
     actual_format(&mut media.formats[0], &doc);
+    audio::group(&mut media);
     let contract: Value = serde_json::from_str(plan::CONTRACT).unwrap();
     for encoder in contract["encoders"].as_array().unwrap() {
         assert_eq!(
@@ -1087,7 +1091,7 @@ fn completion_records_are_explicit_and_contained_and_diagnostics_redact_secrets(
         .contains("streams changed"));
     let mut missing_id = Completion::default();
     missing_id.line(&format!("CCG_DONE:{}", json!({"filepath":source})));
-    assert!(missing_id.file(&work, "v").is_ok());
+    assert!(missing_id.file(&work, "v").is_err());
     let outside = d.path().join("user.bin");
     fs::write(&outside, b"user").unwrap();
     let mut escaped = Completion::default();

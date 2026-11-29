@@ -19,5 +19,9 @@ test('actual popup document establishes fixed size and local variable font for c
 });
 // Opt in after a desktop build; ordinary tests do not require generated native artifacts.
 test('normal build packaged the exact popup, font and other extension assets',{skip:process.env.POPUP_VERIFY_PACKAGED!=='1'},async()=>{
- let count=0;async function check(relative=''){for(const entry of await readdir(path.join(source,relative),{withFileTypes:true})){const name=path.join(relative,entry.name);if(entry.isDirectory())await check(name);else{assert.deepEqual(await readFile(path.join(source,name)),await readFile(path.resolve('src-tauri/target/debug/extension',name)),name);count++;}}}await check();assert.ok(count>0);
+ const packaged=path.resolve('src-tauri/target/debug/extension');
+ async function files(root,relative=''){const names=[];for(const entry of await readdir(path.join(root,relative),{withFileTypes:true})){assert.equal(entry.isSymbolicLink(),false);const name=path.join(relative,entry.name);if(entry.isDirectory())names.push(...await files(root,name));else names.push(name);}return names.sort();}
+ const names=await files(source);assert.deepEqual(await files(packaged),names,'Generated folder must contain exactly the authoritative assets');
+ for(const name of names)assert.deepEqual(await readFile(path.join(source,name)),await readFile(path.join(packaged,name)),name);
+ assert.ok(names.length>0);
 });

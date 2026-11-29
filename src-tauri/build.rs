@@ -97,6 +97,7 @@ fn main() {
             "history_change",
             "history_open",
             "history_thumbnail",
+            "history_thumbnail_cache",
             "history_delete",
             "history_flush_done",
             "queue_counts",

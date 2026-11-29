@@ -1,12 +1,16 @@
 // Actual host executable/stdio tests; no Chrome, desktop UI or registry writes.
-import test from 'node:test';
+import test,{after} from 'node:test';
 import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
-import {readFile,mkdir,mkdtemp,copyFile,writeFile} from 'node:fs/promises';
+import {readFile,mkdir,mkdtemp,copyFile,writeFile,rm} from 'node:fs/promises';
 import {createHash} from 'node:crypto';
 import path from 'node:path';
 const ID='abcdefghijklmnopabcdefghijklmnop',HOST='com.clipclipgo.companion';
 await mkdir('.engine-cache',{recursive:true});const root=await mkdtemp(path.join(process.cwd(),'.engine-cache/native-host-test-'));
+after(async()=>{
+ assert.ok(path.resolve(root).startsWith(path.resolve('.engine-cache')+path.sep));
+ await rm(root,{recursive:true,force:true});
+});
 const host=path.join(root,'clipclipgo-native-host.exe'),app=path.join(root,'clip-clip-go.exe');
 // Exercise the exact staged sidecar used for distribution, which may be linked separately
 // from Cargo's additional debug binary during the subsequent desktop build.

@@ -5,7 +5,7 @@ use serde_json::Value;
 // consume inspection URLs, fragments, captions or yt-dlp's requested_downloads.
 pub const FORMAT_FIELDS:&str="format_id,ext,vcodec,acodec,width,height,fps,tbr,filesize,filesize_approx,asr,audio_channels,protocol,has_drm";
 pub fn inspection_template() -> String {
-    ["{\"info\":%(.{_type,title,extractor_key,extractor,thumbnail,duration,is_live,live_status,has_drm,",FORMAT_FIELDS,"})j,\"formats\":%(formats.:.{",FORMAT_FIELDS,"})j,\"playlist\":%(entries&true|false)s}"].concat()
+    ["{\"info\":%(.{id,_type,title,extractor_key,extractor,thumbnail,duration,is_live,live_status,has_drm,",FORMAT_FIELDS,",",super::audio::FIELDS,"})j,\"formats\":%(formats.:.{",FORMAT_FIELDS,",",super::audio::FIELDS,"})j,\"playlist\":%(entries&true|false)s}"].concat()
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -26,15 +26,20 @@ pub struct Format {
     pub approximate_size: bool,
     pub sample_rate: Option<u32>,
     pub channels: Option<u32>,
+    pub audio_track: Option<String>,
+    pub audio_details: super::audio::Details,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Media {
+    pub item_id: Option<String>,
     pub title: String,
     pub source: String,
     pub thumbnail: Option<String>,
     pub duration: Option<f64>,
     pub formats: Vec<Format>,
+    pub audio_tracks: Vec<super::audio::Track>,
+    pub default_audio_track: Option<String>,
 }
 pub fn url(input: &str) -> Result<String> {
     if input.len() > 8192 || input.chars().any(char::is_control) {
@@ -124,7 +129,7 @@ pub fn parse(bytes: &[u8], original: &str) -> Result<Media> {
         return Err("This item has too many source variants to inspect safely.".into());
     }
     let mut formats = Vec::new();
-    for f in raw {
+    for (rank,f) in raw.iter().enumerate() {
         if f["has_drm"] == true
             || !matches!(
                 f["protocol"].as_str(),
@@ -182,12 +187,15 @@ pub fn parse(bytes: &[u8], original: &str) -> Result<Media> {
             approximate_size: f["filesize"].as_u64().is_none(),
             sample_rate: integer(&f["asr"]),
             channels: integer(&f["audio_channels"]),
+            audio_track: None,
+            audio_details: super::audio::details(f,doc["extractor_key"].as_str().or(doc["extractor"].as_str()).is_some_and(|s|s.eq_ignore_ascii_case("youtube")),rank),
         });
     }
     if formats.is_empty() {
         return Err("No downloadable, unprotected audio or video streams were reported.".into());
     }
-    Ok(Media {
+    let mut media=Media {
+        item_id: doc["id"].as_str().filter(|s|s.len()<=128 && s.bytes().all(|b|b.is_ascii_alphanumeric()||b"_-".contains(&b))).map(str::to_owned),
         title: doc["title"]
             .as_str()
             .filter(|s| !s.trim().is_empty())
@@ -211,7 +219,10 @@ pub fn parse(bytes: &[u8], original: &str) -> Result<Media> {
         thumbnail: doc["thumbnail"].as_str().and_then(|s| url(s).ok()),
         duration: positive(&doc["duration"]),
         formats,
-    })
+        audio_tracks: vec![],default_audio_track:None,
+    };
+    super::audio::group(&mut media);
+    Ok(media)
 }
 pub fn site_error(text: &str) -> String {
     super::errors::message(text)

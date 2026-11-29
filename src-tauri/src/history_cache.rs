@@ -29,11 +29,13 @@ fn read(root:&Path,key:&str)->Result<Option<Row>> {
     let image=decode(&bytes)?;if m.key!=key||image.width()!=m.width||image.height()!=m.height{return Ok(None);}
     Ok(Some(Row{key:key.into(),image:Image{data_url:format!("data:image/png;base64,{}",BASE64_STANDARD.encode(bytes)),width:m.width,height:m.height},hash:m.hash,bytes:m.bytes,at:m.at}))
 }
-fn decode(bytes:&[u8])->Result<image::DynamicImage> {
-    let reader=image::ImageReader::with_format(std::io::Cursor::new(bytes),image::ImageFormat::Png);
-    let (w,h)=reader.into_dimensions().map_err(|e|e.to_string())?;
-    if w==0||h==0||w>320||h>240{return Err("Thumbnail dimensions exceeded".into());}
-    image::load_from_memory_with_format(bytes,image::ImageFormat::Png).map_err(|e|e.to_string())
+pub(crate) fn decode(bytes:&[u8])->Result<image::DynamicImage> {
+    if bytes.is_empty() || bytes.len()>384*1024 {return Err("Thumbnail byte budget exceeded".into());}
+    let mut reader=image::ImageReader::with_format(std::io::Cursor::new(bytes),image::ImageFormat::Png);
+    let mut limits=image::Limits::default();
+    limits.max_image_width=Some(320);limits.max_image_height=Some(240);limits.max_alloc=Some(2*1024*1024);
+    reader.limits(limits);
+    reader.decode().map_err(|_|"Thumbnail could not be decoded within its limits".into())
 }
 fn atomic(root:&Path,path:&Path,bytes:&[u8])->Result<()> {
     safe(path)?;let mut file=tempfile::Builder::new().prefix("thumbnail-write-").tempfile_in(root).map_err(|e|e.to_string())?;

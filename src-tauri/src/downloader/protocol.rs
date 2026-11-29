@@ -1,7 +1,9 @@
 //! Small newline-delimited engine records. Never serialize the full site info dictionary.
 use super::*;
 pub const PROGRESS_TEMPLATE:&str="download:CCG:%(progress.{status,downloaded_bytes,total_bytes,total_bytes_estimate,fragment_index,fragment_count,speed,eta})j";
-pub const COMPLETION_TEMPLATE: &str = "after_move:CCG_DONE:%(.{filepath,format_id})j";
+pub fn completion_template() -> String {
+    ["after_move:CCG_DONE:%(.{filepath,format_id,",super::audio::FIELDS,"})j"].concat()
+}
 pub type Notify = Arc<dyn Fn(&str, &str, Option<DownloadProgress>) + Send + Sync>;
 
 #[derive(Clone, Debug, Serialize)]
@@ -112,6 +114,7 @@ impl Runner for ReportRunner<'_> {
 #[derive(Default)]
 pub struct Completion {
     records: Vec<(String, Option<String>)>,
+    audio: Option<Value>,
 }
 impl Completion {
     pub fn line(&mut self, line: &str) {
@@ -125,8 +128,12 @@ impl Completion {
             if let Some(path) = v["filepath"].as_str() {
                 self.records
                     .push((path.into(), v["format_id"].as_str().map(String::from)));
+                self.audio=Some(v);
             }
         }
+    }
+    pub fn validate_audio(&self, expected: &Format, media: &Media) -> Result<()> {
+        super::audio::validate_refresh(expected,self.audio.as_ref().ok_or("Missing refreshed audio metadata")?,media)
     }
     pub fn file(&self, workspace: &Path, selected_id: &str) -> Result<PathBuf> {
         if self.records.len() != 1 {
@@ -135,7 +142,7 @@ impl Completion {
             );
         }
         let (raw, id) = &self.records[0];
-        if id.as_deref().is_some_and(|id| id != selected_id) {
+        if id.as_deref() != Some(selected_id) {
             return Err("The site's streams changed: yt-dlp completed a different format. Inspect the link again.".into());
         }
         let path = Path::new(raw);

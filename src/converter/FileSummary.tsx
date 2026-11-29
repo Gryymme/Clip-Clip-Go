@@ -1,3 +1,4 @@
+import Disclosure from '../components/Disclosure';
 import {displayPath} from '../pathDisplay';
 import type { ReactNode } from 'react';
 import Icon from '../components/Icon';
@@ -25,7 +26,7 @@ export function FileCard({file,preview,onPreviewError,actions,facts}: {file:Sele
     <div className="file-summary-content">
       <h3 className="selected-file-name" dir="auto">{file.name}</h3>
       <p className="file-facts">{facts ?? <><span>{file.format.toUpperCase()} image</span><span>{readableSize(file.sizeBytes)}</span>{preview.status === 'ready' && preview.image.sourceWidth && preview.image.sourceHeight && <span>{preview.image.sourceWidth.toLocaleString()} × {preview.image.sourceHeight.toLocaleString()} px</span>}</>}</p>
-      <details className="file-location"><summary>File details</summary><dl><div><dt>Full path</dt><dd dir="auto">{displayPath(file.path)}</dd></div><div><dt>Exact size</dt><dd>{formatFileSize(file.sizeBytes)}</dd></div></dl></details>
+      <Disclosure className="file-location"><summary>File details</summary><dl><div><dt>Full path</dt><dd dir="auto">{displayPath(file.path)}</dd></div><div><dt>Exact size</dt><dd>{formatFileSize(file.sizeBytes)}</dd></div></dl></Disclosure>
     </div>
     <div className="file-summary-actions">{actions}</div>
   </div>;

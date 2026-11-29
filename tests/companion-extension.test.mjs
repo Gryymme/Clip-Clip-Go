@@ -30,6 +30,8 @@ test('candidate bounds, navigation identity, stale results and candidate expiry 
 });
 function event(){const listeners=[];return{addListener(fn){listeners.push(fn);},emit(...args){for(const fn of listeners)fn(...args);},listeners};}
 async function detected(mock,tabId,url,id,documentId='main'){
+ // Complete mocked worker startup before timestamps for this established-session request.
+ await mock.message({type:'state'});
  const d={tabId,frameId:0,documentId,requestId:id,timeStamp:Date.now()+1,url,initiator:page};
  mock.c.webRequest.onBeforeRequest.emit(d);mock.c.webRequest.onHeadersReceived.emit({...d,statusCode:200,responseHeaders:[{name:'Content-Type',value:'video/mp4'}]});return (await mock.message({type:'state'})).session;
 }
@@ -93,8 +95,12 @@ test('IMDb and twitter to X committed redirects retain early direct/manifest can
   mock.c.tabs.query=async()=>[tab];for(const u of [before,after,url])mock.grants.add(new URL(u).origin+'/*');
   mock.c.webNavigation.getAllFrames=async()=>[{frameId:0,url:tab.url,documentId:'doc'}];
   await import('../browser-companion/extension/worker.js?redirect='+new URL(after).host);await mock.message({type:'state'});
-  tab={id:1,url:after};mock.c.webNavigation.onCommitted.emit({tabId:1,frameId:0,url:after,documentId:'doc'});
-  const d={tabId:1,frameId:0,documentId:'doc',requestId:'early',timeStamp:Date.now()+1,url,initiator:after};
+  // Real Chrome timestamps describe the event, before asynchronous state work runs.
+  // Force a delayed tab lookup so early request timestamps precede handler completion.
+  mock.c.tabs.get=async id=>{await new Promise(resolve=>setTimeout(resolve,10));return {id};};
+  const committedAt=Date.now();
+  tab={id:1,url:after};mock.c.webNavigation.onCommitted.emit({tabId:1,frameId:0,url:after,documentId:'doc',timeStamp:committedAt});
+  const d={tabId:1,frameId:0,documentId:'doc',requestId:'early',timeStamp:committedAt+1,url,initiator:after};
   mock.c.webRequest.onBeforeRequest.emit(d);mock.c.webRequest.onHeadersReceived.emit({...d,statusCode:206,responseHeaders:[{name:'Content-Type',value:mime}]});
   const state=await mock.message({type:'state'});assert.equal(state.session.pageUrl,after);assert.equal(state.session.candidates.length,1);assert.equal(state.session.candidates[0].mediaUrl,url);assert.equal(state.session.candidates[0].mediaType,mime==='video/mp4'?'direct':'hls');
   assert.equal(extractorPage(after),null,'Do not turn every site page into an extractor candidate');await mock.message({type:'clear'});

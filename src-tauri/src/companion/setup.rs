@@ -104,9 +104,10 @@ pub fn digest(path: &Path) -> Result<String> {
     Ok(h.finalize().iter().map(|b| format!("{b:02x}")).collect())
 }
 fn regular(path: &Path) -> Result<()> {
+    windows::no_reparse(path)?;
     let m =
         std::fs::symlink_metadata(path).map_err(|_| "Bridge setup is missing. Repair setup.")?;
-    if !m.is_file() || m.file_type().is_symlink() || m.len() > 128 * 1024 {
+    if !m.is_file() || m.len() > 128 * 1024 {
         return Err("Invalid bridge setup file.".into());
     }
     Ok(())
@@ -160,6 +161,7 @@ impl Registry for ChromeRegistry {
     }
 }
 fn ownership(root: &Path, desktop: &Path, registry: &impl Registry) -> Result<()> {
+    windows::no_reparse(root)?;
     let manifest = root.join(MANIFEST);
     if let Some(current) = registry.get()? {
         if !same_path(Path::new(&current), &manifest) {
@@ -167,13 +169,6 @@ fn ownership(root: &Path, desktop: &Path, registry: &impl Registry) -> Result<()
         }
     }
     if root.exists() {
-        if std::fs::symlink_metadata(root)
-            .map_err(|_| "Cannot inspect setup directory.")?
-            .file_type()
-            .is_symlink()
-        {
-            return Err("Bridge directory must not be a link.".into());
-        }
         let entries = std::fs::read_dir(root)
             .map_err(|_| "Cannot inspect setup directory.")?
             .count();
@@ -203,14 +198,7 @@ fn ownership(root: &Path, desktop: &Path, registry: &impl Registry) -> Result<()
     Ok(())
 }
 fn write_owned(path: &Path, data: &[u8]) -> Result<()> {
-    if path.exists()
-        && std::fs::symlink_metadata(path)
-            .map_err(|_| "Cannot inspect bridge file.")?
-            .file_type()
-            .is_symlink()
-    {
-        return Err("Bridge files must not be links.".into());
-    }
+    windows::no_reparse(path)?;
     let mut temp =
         tempfile::NamedTempFile::new_in(path.parent().ok_or("Invalid bridge directory.")?)
             .map_err(|_| "Cannot stage bridge setup.")?;
@@ -373,6 +361,29 @@ mod tests {
             *self.0.borrow_mut() = None;
             Ok(())
         }
+    }
+    #[test]
+    fn junction_ancestors_cannot_redirect_bridge_writes_or_removal() {
+        use std::os::windows::process::CommandExt;
+        let parent=Path::new(env!("CARGO_MANIFEST_DIR")).join("target/companion-tests");
+        std::fs::create_dir_all(&parent).unwrap();
+        let dir=tempfile::tempdir_in(parent).unwrap();
+        let target=dir.path().join("target");let junction=dir.path().join("junction");
+        std::fs::create_dir(&target).unwrap();
+        let sentinel=target.join("sentinel.json");std::fs::write(&sentinel,b"preserve").unwrap();
+        let powershell=PathBuf::from(std::env::var_os("SystemRoot").unwrap()).join("System32/WindowsPowerShell/v1.0/powershell.exe");
+        let status=std::process::Command::new(powershell)
+            .args(["-NoProfile","-NonInteractive","-Command","New-Item -ItemType Junction -Path $env:CCG_TEST_JUNCTION -Target $env:CCG_TEST_TARGET -ErrorAction Stop | Out-Null"])
+            .env("CCG_TEST_JUNCTION",&junction).env("CCG_TEST_TARGET",&target)
+            .creation_flags(0x08000000).status().unwrap();
+        assert!(status.success());
+        assert!(write_owned(&junction.join("sentinel.json"),b"replace").is_err());
+        assert!(windows::no_reparse(&junction.join("new/subdirectory")).is_err());
+        let registry=Mock::default();
+        assert!(ownership(&junction,dir.path(),&registry).unwrap_err().contains("reparse"));
+        assert!(registry.get().unwrap().is_none());
+        assert_eq!(std::fs::read(sentinel).unwrap(),b"preserve");
+        std::fs::remove_dir(junction).unwrap();
     }
     #[test]
     fn browser_decisions_and_store_configuration() {

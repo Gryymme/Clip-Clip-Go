@@ -99,7 +99,23 @@ impl Drop for Handle {
         }
     }
 }
+// Check the original path, before canonicalization erases junctions and other reparse points.
+pub fn no_reparse(path: &Path) -> Result<()> {
+    use std::os::windows::fs::MetadataExt;
+    for ancestor in path.ancestors() {
+        match std::fs::symlink_metadata(ancestor) {
+            Ok(meta) if meta.file_attributes() & 0x400 != 0 => {
+                return Err("Bridge paths must not contain reparse points or links.".into());
+            }
+            Ok(_) => {},
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {},
+            Err(_) => return Err("Cannot inspect bridge path ownership.".into()),
+        }
+    }
+    Ok(())
+}
 pub fn executable(path: &Path, name: &str) -> Result<PathBuf> {
+    no_reparse(path)?;
     let p = path
         .canonicalize()
         .map_err(|_| "Executable is missing. Repair ClipClipGO or browser setup.")?;
@@ -107,10 +123,6 @@ pub fn executable(path: &Path, name: &str) -> Result<PathBuf> {
         || !p
             .file_name()
             .is_some_and(|s| s.to_string_lossy().eq_ignore_ascii_case(name))
-        || std::fs::symlink_metadata(path)
-            .map_err(|_| "Cannot inspect executable.")?
-            .file_type()
-            .is_symlink()
     {
         return Err("Unexpected executable path.".into());
     }

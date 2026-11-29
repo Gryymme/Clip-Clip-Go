@@ -14,7 +14,7 @@ test('ID input and actionable detection states distinguish authorization from co
  for(const id of ['', 'not-an-id','abcdefghijklmnopabcdefghijklmnop;cmd','ABCDEFGHIJKLMNOPABCDEFGHIJKLMNOP','qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq'])assert.ok(extensionIdError(id));
  assert.equal(extensionIdError(' abcdefghijklmnopabcdefghijklmnop '),null);
  for(const detection of ['permission-needed','inactive','navigating','partial','active']){const view=detectionView({ok:true,detection,session:detection==='active'?{candidates:[]}:null});assert.ok(view.message);assert.equal(view.disabled,detection==='navigating');}
- assert.match(detectionView({ok:true,detection:'active',session:{candidates:[]}}).message,/playback/);
+ assert.match(detectionView({ok:true,detection:'active',session:{candidates:[]}}).message,/Rescan/);
  assert.equal(detectionView({ok:false}).disabled,true);
 });
 test('complete offline unpacked package and host sidecar are mapped into the app installation',async()=>{

@@ -7,10 +7,19 @@
     <link rel="preload" href="/fonts/montserrat/Montserrat-Variable.ttf" as="font" type="font/ttf" crossorigin />
     <link rel="preload" href="/fonts/plus-jakarta-sans/PlusJakartaSans-Regular.woff2" as="font" type="font/woff2" crossorigin />
     <link rel="preload" href="/fonts/plus-jakarta-sans/PlusJakartaSans-SemiBold.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="stylesheet" href="/startup.css" />
+    <script src="/startup-theme.js"></script>
     <title>ClipClipGO</title>
   </head>
   <body>
-    <div id="root"></div>
-    <script type="module" src="/src/main.tsx"></script>
+    <section id="startup-splash" aria-label="ClipClipGO startup">
+      <!-- Existing BrandMark/app.svg geometry, with theme-aware currentColor. -->
+      <svg class="startup-logo" viewBox="36 80 441 352" aria-hidden="true" focusable="false"><defs><path id="startup-chevron" d="M 39.938 90.775 Q 31.000 80.000 45.000 80.000 L 89.000 80.000 Q 103.000 80.000 111.938 90.775 L 240.062 245.225 Q 249.000 256.000 240.062 266.775 L 111.938 421.225 Q 103.000 432.000 89.000 432.000 L 45.000 432.000 Q 31.000 432.000 39.938 421.225 L 168.062 266.775 Q 177.000 256.000 168.062 245.225 Z"/></defs><use href="#startup-chevron"/><use href="#startup-chevron" transform="translate(116 0)"/><use href="#startup-chevron" transform="translate(232 0)" fill="#4285F4"/></svg>
+      <footer class="startup-brand"><div>ClipClip<span>GO</span></div><small>BY GRYYMME</small></footer>
+      <div id="startup-error" role="alert" hidden><p>ClipClipGO could not start. Retry, or close and reopen the app. If this continues, repair the installation.</p><button id="startup-retry" type="button">Retry</button></div>
+    </section>
+    <div id="root" inert></div>
+    <script src="/startup.js"></script>
+    <script type="module" src="/src/startup.ts"></script>
   </body>
 </html>

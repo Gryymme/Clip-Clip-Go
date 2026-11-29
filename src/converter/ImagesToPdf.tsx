@@ -1,3 +1,4 @@
+import Disclosure from '../components/Disclosure';
 import {DropSelection,EmptySelectionCard} from './SelectionCard';
 import {customSizeErrors,displayDimension,editDimension,changeUnit,changeDpi,type Unit,type PageSize} from './pageSize';
 import { useRef } from 'react';
@@ -38,7 +39,7 @@ export default function ImagesToPdf({ conversion: c, selecting }: { conversion: 
         {c.customSize.unit==='px' && <div><label className="field-label" htmlFor="custom-dpi">DPI</label><input id="custom-dpi" className="text-input" type="number" min="1" max="2400" step="any" value={c.customSize.dpi} aria-invalid={Boolean(errors.dpi)} aria-describedby={errors.dpi?"custom-dpi-error":undefined} disabled={locked} onChange={e=>c.setCustomSize(previous=>changeDpi(previous,e.target.value))} />{errors.dpi&&<p id="custom-dpi-error" className="selection-error" role="status">{errors.dpi}</p>}</div>}
 
       </div>}
-      <details className="supported-inputs field-help"><summary>Image requirements and quality</summary><p>JPEG, PNG, WebP, BMP, TIFF and HEIC still images. HEIC uses the primary image with HEIF transformations; 8-bit SDR HEVC only (no HDR, wide-gamut/ICC, alpha/gain maps or sequences). Transparency is flattened onto white; PDF images use JPEG quality 90. Other animated/multipage inputs are rejected. Combined limit: 100 million pixels.</p></details>
+      <Disclosure className="supported-inputs field-help"><summary>Image requirements and quality</summary><p>JPEG, PNG, WebP, BMP, TIFF and HEIC still images. HEIC uses the primary image with HEIF transformations; 8-bit SDR HEVC only (no HDR, wide-gamut/ICC, alpha/gain maps or sequences). Transparency is flattened onto white; PDF images use JPEG quality 90. Other animated/multipage inputs are rejected. Combined limit: 100 million pixels.</p></Disclosure>
     </section>
     <ConversionActions controller={c} file={null} imagesMode />
   </div>;

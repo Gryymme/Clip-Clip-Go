@@ -22,7 +22,7 @@ function authorized(details,fn){if(details.tabId<0||details.initiator?.startsWit
  if(details.requestId!==undefined){if(httpUrl(details.initiator)&&!await permitted(details.initiator)){await noteAssetOrigin(s,details.initiator);return;}if(details.url&&!await permitted(details.url)){await noteAssetOrigin(s,details.url);return;}}
  return fn(sessions,notices);
 });}
-function newSession(url,title=null){return {navigationId:crypto.randomUUID(),startedAt:Date.now(),pageUrl:url,title:typeof title==='string'?Array.from(title).slice(0,1024).join(''):null,candidates:[],requests:{},documents:{},frameEpochs:{},frameTokens:{},blob:false};}
+function newSession(url,title=null,startedAt=Date.now()){return {navigationId:crypto.randomUUID(),startedAt,pageUrl:url,title:typeof title==='string'?Array.from(title).slice(0,1024).join(''):null,candidates:[],requests:{},documents:{},frameEpochs:{},frameTokens:{},blob:false};}
 async function stopTab(tabId){await chrome.tabs.sendMessage(Number(tabId),{type:'stopClipClipGO'}).catch(()=>{});dropContexts(Number(tabId));}
 // Chrome grants are authoritative. A CDN grant alone never enables a page.
 async function reconcile(sessions,{repair=false,invalidate=false}={}){
@@ -85,7 +85,7 @@ function navigate(d,spa=false){void state(async sessions=>{
   const old=sessions[d.tabId],url=httpUrl(d.url),previousUrls=spa?(old?.candidates??[]).map(c=>c.mediaUrl):[];await stopTab(d.tabId);
   const tab=await chrome.tabs.get(d.tabId).catch(()=>null);
   if(!tab||tab.incognito||!url||!await permitted(url)){delete sessions[d.tabId];return;}
-  const s=sessions[d.tabId]={...newSession(url),recoverSince:spa?Date.now():0,navigating:!spa,previousUrls};
+  const s=sessions[d.tabId]={...newSession(url,null,d.timeStamp),recoverSince:spa?Date.now():0,navigating:!spa,previousUrls};
   if(spa)await inject(d.tabId,s);
 });}
 chrome.runtime.onMessage.addListener((message, sender, respond) => {
@@ -200,7 +200,8 @@ chrome.webNavigation.onBeforeNavigate.addListener(d => { if (d.frameId === 0) na
 chrome.webNavigation.onCommitted.addListener(d=>{if(d.frameId===0)void state(async sessions=>{
  const url=httpUrl(d.url),tab=await chrome.tabs.get(d.tabId).catch(()=>null);
  if(!tab||tab.incognito||!url||!await permitted(url)){await stopTab(d.tabId);delete sessions[d.tabId];return;}
- let s=sessions[d.tabId];if(!s||s.pageUrl!==url){await stopTab(d.tabId);s=sessions[d.tabId]=newSession(url);}
+ // Chrome's event time precedes queued permission/tab lookups and early media requests.
+ let s=sessions[d.tabId];if(!s||s.pageUrl!==url){await stopTab(d.tabId);s=sessions[d.tabId]=newSession(url,null,d.timeStamp);}
  s.navigating=false;s.pageUrl=url;s.documents={0:d.documentId??''};
 });});
 chrome.webNavigation.onDOMContentLoaded.addListener(d => authorized(d,async sessions=>{const s=sessions[d.tabId];if(s)await inject(d.tabId,s);}));

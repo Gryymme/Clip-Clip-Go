@@ -1,3 +1,4 @@
+import Disclosure from '../components/Disclosure';
 import {displayPathText} from '../pathDisplay';
 import { useRef } from 'react';
 import type { Dispatch } from 'react';
@@ -42,7 +43,7 @@ export default function Converter({ state, dispatch, busy, conversion: c }: {
       </DropSelection>
       <p className="sr-only" role="status">{selecting ? 'Waiting for the native file dialog.' : state.notice}</p>
       {state.error && <p className="selection-error" role="alert">{displayPathText(state.error)}{file && ' Your previous selection is unchanged.'}</p>}
-      <details className="supported-inputs field-help"><summary>Supported formats</summary><dl>{inputGroups.map(group => <div key={group.label}><dt>{group.label}</dt><dd>{group.extensions.map(e => e.toUpperCase()).join(', ')}</dd></div>)}</dl><p>Microsoft Office and OpenDocument files are unsupported.</p></details>
+      <Disclosure className="supported-inputs field-help"><summary>Supported formats</summary><dl>{inputGroups.map(group => <div key={group.label}><dt>{group.label}</dt><dd>{group.extensions.map(e => e.toUpperCase()).join(', ')}</dd></div>)}</dl><p>Microsoft Office and OpenDocument files are unsupported.</p></Disclosure>
     </section>
     <section className="workflow-section output-section" aria-labelledby="output-heading">
       <h2 id="output-heading">Output format</h2>
@@ -68,9 +69,9 @@ export default function Converter({ state, dispatch, busy, conversion: c }: {
         <p className="field-help" id="pdf-pages-help">Blank means all pages. Use ranges such as 1-3, 5; results follow document order.</p>
         <p id="pdf-range-error" className={c.rangeError ? 'selection-error' : 'sr-only'} role="status">{c.rangeError}</p>
       </div>}
-      {(textInput || imageInput) && <details className="supported-inputs field-help"><summary>Conversion details</summary>{imageInput
+      {(textInput || imageInput) && <Disclosure className="supported-inputs field-help"><summary>Conversion details</summary>{imageInput
         ? <p>Single still images only. EXIF orientation is applied. Other metadata and ICC profiles are not copied; output uses 8-bit channels without an ICC color transform. Cancellation waits for the current processing step.</p>
-        : <p>UTF-8 text is parsed locally. Raw Markdown HTML is literal; HTML scripts/styles are ignored and active objects rejected. Local images must stay inside the source folder. Missing or remote images produce an error. PDF reflows basic structure; CSS and exact layout are not retained. PDF generation supports precomposed Latin, Greek and Cyrillic where the font has glyphs; complex scripts and missing glyphs fail explicitly.</p>}</details>}
+        : <p>UTF-8 text is parsed locally. Raw Markdown HTML is literal; HTML scripts/styles are ignored and active objects rejected. Local images must stay inside the source folder. Missing or remote images produce an error. PDF reflows basic structure; CSS and exact layout are not retained. PDF generation supports precomposed Latin, Greek and Cyrillic where the font has glyphs; complex scripts and missing glyphs fail explicitly.</p>}</Disclosure>}
     </section>
     {mediaInput && <EngineSetup controller={c} selecting={selecting} />}
     <ConversionActions controller={c} file={file} />

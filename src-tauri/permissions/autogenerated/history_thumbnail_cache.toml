@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-history-thumbnail-cache"
+description = "Enables the history_thumbnail_cache command without any pre-configured scope."
+commands.allow = ["history_thumbnail_cache"]
+
+[[permission]]
+identifier = "deny-history-thumbnail-cache"
+description = "Denies the history_thumbnail_cache command without any pre-configured scope."
+commands.deny = ["history_thumbnail_cache"]

@@ -34,7 +34,7 @@
   --color-accent-text: #ffffff;
   --color-pressed: #1e40af;
   --color-border: #343434;
-  --color-control-border: #858585;
+  --color-control-border: var(--color-button-border);
   --color-button-border: #555555;
   --color-muted: #a0a0a0;
   --color-on-accent: #ffffff;
@@ -221,7 +221,7 @@ progress:indeterminate::-webkit-progress-value { background: transparent; }
  color-scheme: light;
  --color-background: #fafafa; --color-sidebar: #eeeeee; --color-surface: #ffffff;
  --color-hover: #e0e0e0; --color-text: #202020; --color-secondary: #535353;
- --color-accent-surface: #d6d6d6; --color-accent-text: #171717; --color-border: #e0e0e0; --color-control-border: #858585; --color-button-border: #c4c4c4; --color-muted: #686868;
+ --color-accent-surface: #d6d6d6; --color-accent-text: #171717; --color-border: #e0e0e0; --color-control-border: var(--color-button-border); --color-button-border: #c4c4c4; --color-muted: #686868;
  --color-action-border: transparent; --color-error: #a32020; --color-success: #17633b; --color-warning: #795000; --color-focus: #174ea6;
 }
 /* Native scroll mechanics, shared minimal visuals. Standard properties provide
@@ -255,7 +255,7 @@ progress:indeterminate::-webkit-progress-value { background: transparent; }
  color-scheme: light;
  --color-background: #fafafa; --color-sidebar: #eeeeee; --color-surface: #ffffff;
  --color-hover: #e0e0e0; --color-text: #202020; --color-secondary: #535353;
- --color-accent-surface: #d6d6d6; --color-accent-text: #171717; --color-border: #e0e0e0; --color-control-border: #858585; --color-button-border: #c4c4c4; --color-muted: #686868;
+ --color-accent-surface: #d6d6d6; --color-accent-text: #171717; --color-border: #e0e0e0; --color-control-border: var(--color-button-border); --color-button-border: #c4c4c4; --color-muted: #686868;
  --color-action-border: transparent; --color-error: #a32020; --color-success: #17633b; --color-warning: #795000; --color-focus: #174ea6;
 }
 }
@@ -272,7 +272,7 @@ progress:indeterminate::-webkit-progress-value { background: transparent; }
 .download-link-row .button { flex: 0 1 auto; }
 .download-link-card .text-input { inline-size: 100%; margin-block-start: var(--space-3); }
 .download-link-card .file-summary-actions { align-self: center; }
-.download-job { padding: var(--space-5); border: 1px solid var(--color-border); border-radius: var(--radius-surface); background: var(--color-surface); }
+.process-status { padding: var(--space-5); border: 1px solid var(--color-border); border-radius: var(--radius-surface); background: var(--color-surface); }
 .download-job-actions { margin-block-start: var(--space-4); }
 .download-progress-facts { min-block-size: 1.5em; margin-block: var(--space-3); }
 .download-diagnostics { margin-block-start: var(--space-4); }
@@ -280,7 +280,7 @@ progress:indeterminate::-webkit-progress-value { background: transparent; }
 .download-diagnostics pre { white-space: pre-wrap; overflow-wrap: anywhere; font-family: var(--font-mono); }
 .downloader .workflow-section { margin-block-end: var(--space-5); }
 .download-summary { grid-template-columns: 88px minmax(0,1fr); }
-.download-fields { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,17rem),1fr)); gap: var(--space-2) var(--space-5); }
+.download-fields { display: grid; grid-template-columns: repeat(auto-fill,minmax(min(100%,17rem),1fr)); gap: var(--space-2) var(--space-5); }
 .download-field,.download-fields > div { min-inline-size: 0; }
 .download-fields select { inline-size: 100%; max-inline-size: 100%; }
 .download-advanced { margin-block: var(--space-4); }
@@ -482,3 +482,16 @@ button[aria-busy=true]:enabled:active:not(:focus-visible),button[aria-busy=true]
 .queue-card > .file-preview,.queue-thumbnail-wrap { flex:0 0 88px; inline-size:88px; block-size:80px; border-radius:var(--radius-control); overflow:hidden; }
 .queue-thumbnail-wrap > .file-preview { inline-size:100%; block-size:100%; border-radius:inherit; }
 .queue-card .file-preview :is(img,canvas) { display:block; width:100%; height:100%; max-width:none; max-height:none; flex:none; object-fit:cover; object-position:center; border-radius:inherit; }
+
+/* Shared desktop dropdown and outline tokens; native option menus remain OS-rendered. */
+:root { --text-dropdown:var(--text-description); --color-control-hover:color-mix(in srgb,var(--color-button-border),var(--color-text) 25%); }
+select,select option,select optgroup,summary { font-size:var(--text-dropdown); font-weight:var(--weight-regular); }
+summary { min-block-size:24px; cursor:pointer; overflow-wrap:anywhere; }
+select:enabled:hover,.text-input:enabled:hover,textarea:enabled:hover { border-color:var(--color-control-hover); }
+select:focus-visible,.text-input:focus-visible,textarea:focus-visible { border-color:var(--color-focus); }
+:is(select,input,textarea)[aria-invalid=true],:is(select,input,textarea):user-invalid { border-color:var(--color-error); }
+textarea:disabled { color:var(--color-secondary); border-color:var(--color-border); cursor:not-allowed; }
+.disclosure-panel { min-inline-size:0; }
+.disclosure-panel[hidden] { display:none; }
+.disclosure-body { display:flow-root; min-inline-size:0; }
+.page-content { min-inline-size:0; }

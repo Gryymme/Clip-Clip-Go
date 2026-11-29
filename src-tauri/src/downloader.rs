@@ -4,6 +4,7 @@ mod authorized_test;
 #[cfg(test)]
 mod error_tests;
 mod errors;
+mod audio;
 mod metadata;
 mod plan;
 mod protocol;
@@ -18,7 +19,7 @@ use crate::{
 use metadata::{Format, Media};
 use plan::{Plan, Settings};
 use protocol::{
-    Completion, Diagnostic, Notify, ReportRunner, COMPLETION_TEMPLATE, PROGRESS_TEMPLATE,
+    Completion, Diagnostic, Notify, ReportRunner, PROGRESS_TEMPLATE,
 };
 use serde::Serialize;
 use serde_json::{json, Value};
@@ -148,6 +149,9 @@ impl Runtime {
             .and_then(|u| u.host_str().map(str::to_owned))
             .unwrap_or_else(|| "Online media".into());
         let ticket = self.sequence.fetch_add(1, Ordering::SeqCst) + 1;
+        let audio_summary=if settings.mode=="audio"||settings.keep_audio {
+            audio::select(&inspected.media,settings.audio_track.as_deref(),None).ok().map(|t|format!("{}{}",t.summary(),if !t.original&&!t.is_default&&inspected.media.default_audio_track.as_ref()==Some(&t.id){" · Source default"}else{""}))
+        } else {None};
         inner.prepared.insert(
             ticket,
             Prepared {
@@ -158,7 +162,7 @@ impl Runtime {
             },
         );
         Ok(
-            json!({"ticket":ticket,"destination":destination.to_string_lossy(),"sourceHost":source_host}),
+            json!({"ticket":ticket,"destination":destination.to_string_lossy(),"sourceHost":source_host,"audioSummary":audio_summary}),
         )
     }
     fn point(&self, id: u64, stage: &str, p: DownloadProgress) {
@@ -749,6 +753,7 @@ fn validate(doc: &Value, source: &Media, s: &Settings, p: &Plan) -> Result<()> {
         }
     }
     if let Some(a) = a {
+        audio::validate_source(a,doc)?;
         let out = stream(doc, "audio").ok_or(error)?;
         if let Some(ch) = s.channels.or(a.channels) {
             if out["channels"].as_u64() != Some(ch as u64) {
@@ -796,9 +801,11 @@ fn execute(
             None,
         );
         let mut args = base_args(t, engines, stage.path());
+        let expected_audio=if p.audio_source.as_ref()==Some(id) {inspected.media.formats.iter().find(|f|&f.id==id)} else {None};
+        let language_filter=expected_audio.and_then(|f|f.audio_details.language.as_deref()).map(|language|format!("[language='{language}']")).unwrap_or_default();
         args.extend([
             "--format".into(),
-            format!("all[format_id='{id}']"),
+            format!("all[format_id='{id}']{language_filter}"),
             "--fixup".into(),
             "never".into(),
             "--abort-on-unavailable-fragments".into(),
@@ -816,7 +823,7 @@ fn execute(
             "--no-quiet".into(),
             "--no-simulate".into(),
             "--print".into(),
-            COMPLETION_TEMPLATE.into(),
+            protocol::completion_template(),
             "--output".into(),
             stage
                 .path()
@@ -860,7 +867,13 @@ fn execute(
             let result = download_runner.run(&t.yt, &args, control, None, Some(handler))?;
             control.check()?;
             if result.success {
-                completed = Some(records.lock().unwrap().file(stage.path(), id)?);
+                let records=records.lock().unwrap();
+                let path=records.file(stage.path(),id)?;
+                if p.audio_source.as_ref()==Some(id) {
+                    let expected=inspected.media.formats.iter().find(|f|&f.id==id).ok_or("Selected audio source unavailable")?;
+                    records.validate_audio(expected,&inspected.media)?;
+                }
+                completed = Some(path);
                 break;
             }
             if attempt == 0 && (result.stderr.contains("403") || result.stderr.contains("410")) {
@@ -899,6 +912,9 @@ fn execute(
                 format!("Source validation failed: {e}")
             }
         })?;
+        if p.audio_source.as_ref()==Some(id) {
+            audio::validate_source(inspected.media.formats.iter().find(|f|&f.id==id).ok_or("Selected audio source unavailable")?,&doc)?;
+        }
         if let Some(duration) = number(&doc["format"]["duration"]) {
             actual.duration = Some(actual.duration.unwrap_or(0.0).max(duration));
         }
@@ -1030,8 +1046,8 @@ pub fn prepare_download(
         return Err("Enter an output filename of 1–100 characters without its extension.".into());
     }
     let inspected = state.inspected(inspection_id)?;
-    plan::build(&inspected.media, &settings, &shared.core.engines()?)?;
-    state.prepare_snapshot(inspected, settings, name)
+    let plan=plan::build(&inspected.media, &settings, &shared.core.engines()?)?;
+    state.prepare_snapshot(inspected, plan::bound_settings(&settings,&plan), name)
 }
 #[tauri::command]
 pub fn discard_download(state: tauri::State<'_, Runtime>, ticket: u64) {

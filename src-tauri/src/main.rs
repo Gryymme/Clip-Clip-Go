@@ -19,6 +19,7 @@ mod preview;
 mod process;
 mod process_tree;
 mod session;
+mod startup_position;
 mod text;
 
 fn main() {
@@ -33,6 +34,7 @@ fn main() {
             use tauri::Manager;
             if let Some(window) = app.get_webview_window("main") {
                 appearance::round(&window)?;
+                startup_position::center(&window)?;
             }
             let runtime = app.state::<companion::Runtime>();
             if let Err(e) = runtime.start(app.handle().clone()) {

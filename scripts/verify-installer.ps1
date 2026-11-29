@@ -69,20 +69,14 @@ foreach ($row in $files) {
     $name = ($row[1] -split '\|')[-1]
     $file = Join-Path $payload $row[0]
     if (-not [IO.File]::Exists($file)) { throw ('Cabinet payload missing: ' + $name) }
-    if ($records.ContainsKey($name)) { throw ('Ambiguous packaged filename: ' + $name) }
-    $records[$name] = @{ name=$name; sha256=(FileHash $file); directory=(DirectoryPath $components[$row[2]]) }
+    $directory = DirectoryPath $components[$row[2]]
+    $key = $directory + '\' + $name
+    if ($records.ContainsKey($key)) { throw ('Ambiguous packaged path: ' + $key) }
+    $records[$key] = @{ name=$name; sha256=(FileHash $file); directory=$directory }
 }
-$manifest = [IO.File]::ReadAllText((Join-Path $root 'scripts/ffmpeg-manifest.json')) | ConvertFrom-Json
-$app = $records['clip-clip-go.exe']; if (-not $app) { throw 'Application executable missing from installer.' }
-foreach ($engine in @('ffmpeg','ffprobe')) {
-    $item = $records[$engine + '.exe']
-    if (-not $item -or $item.sha256 -ne $manifest.binaries.$engine.sha256 -or $item.directory -ne $app.directory) { throw ('Sidecar missing, changed or outside the app directory: ' + $engine) }
-}
-foreach ($file in [IO.Directory]::GetFiles((Join-Path $root 'third-party/ffmpeg'))) {
-    $name = [IO.Path]::GetFileName($file); $item = $records[$name]
-    if (-not $item -or $item.sha256 -ne (FileHash $file) -or $item.directory -notmatch 'notices\\ffmpeg$') { throw ('Packaged notice missing, changed or incorrectly located: ' + $name) }
-}
+. (Join-Path $PSScriptRoot 'installer-payload.ps1')
+Assert-InstallerPayload $records $root
 $result = @{ installer=$installerFull; sha256=(FileHash $installerFull); files=@($records.Values | Sort-Object name); installed=$false; inspection=$inspection }
 $result | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $inspection 'verification.json') -Encoding UTF8
-Write-Output ('PASS: MSI payload verified without installation: app, both exact sidecars and all FFmpeg notices (' + $records.Count + ' files).')
+Write-Output ('PASS: MSI payload verified without installation: app, all sidecars, extension, PDF assets and notice trees (' + $records.Count + ' files).')
 Write-Output ('Receipt: ' + (Join-Path $inspection 'verification.json'))

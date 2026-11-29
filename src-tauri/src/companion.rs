@@ -46,6 +46,7 @@ pub fn production_root() -> Result<PathBuf> {
         std::env::var_os("LOCALAPPDATA").ok_or("Cannot locate per-user application data.")?;
     Ok(PathBuf::from(root).join("ClipClipGO/BrowserBridge/chrome"))
 }
+#[cfg(debug_assertions)]
 fn development_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../.browser-companion/chrome")
 }

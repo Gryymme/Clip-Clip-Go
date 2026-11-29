@@ -805,10 +805,14 @@ fn read_cached(root:&Path,key:&str)->Option<crate::preview::Thumbnail>{
 }
 fn write_preview(root:&Path,key:&str,image:crate::preview::Thumbnail)->Result<()> {
     use base64::Engine;
+    if image.data_url.len()>524310 || image.width==0 || image.height==0 || image.width>320 || image.height>240 {return Err("Invalid thumbnail dimensions or byte budget".into());}
     let mut bytes=base64::prelude::BASE64_STANDARD.decode(image.data_url.strip_prefix("data:image/png;base64,").ok_or("Invalid PNG")?).map_err(|e|e.to_string())?;
+    // Validate before resizing: migration pixels arrive over IPC, not only from native generators.
+    let decoded=crate::history_cache::decode(&bytes)?;
+    if decoded.width()!=image.width || decoded.height()!=image.height {return Err("Invalid thumbnail dimensions".into());}
     let (mut width,mut height)=(image.width,image.height);
     if bytes.len()>262144 {
-        let scaled=image::load_from_memory_with_format(&bytes,image::ImageFormat::Png).map_err(|e|e.to_string())?.thumbnail(256,192);
+        let scaled=decoded.thumbnail(256,192);
         width=scaled.width();height=scaled.height();let mut out=std::io::Cursor::new(Vec::new());scaled.write_to(&mut out,image::ImageFormat::Png).map_err(|e|e.to_string())?;bytes=out.into_inner();
     }
     let data_url=format!("data:image/png;base64,{}",base64::prelude::BASE64_STANDARD.encode(bytes));
@@ -944,6 +948,33 @@ mod thumbnail_tests {
         reconcile_record(&mut ||Ok(state.borrow_mut().load(history)?.records.first().cloned()),cache,&mut |reference|record_preview(&mut state.borrow_mut(),history,"persistent-job",reference),generate,probe)
     }
     fn local(path:&Path)->Result<crate::preview::Thumbnail>{crate::preview::history_output(path,None)}
+    #[test]
+    fn migration_rejects_oversized_and_mismatched_pngs_before_resizing() {
+        use base64::Engine;
+        let (_dir,_history,cache)=setup();
+        let mut png=std::io::Cursor::new(Vec::new());
+        image::DynamicImage::new_rgba8(321,1).write_to(&mut png,image::ImageFormat::Png).unwrap();
+        let mut bytes=png.into_inner();
+        // A small compressed image with trailing bytes used to enter the unbounded resize path.
+        bytes.resize(270000,0);
+        let image=crate::preview::Thumbnail{data_url:format!("data:image/png;base64,{}",base64::prelude::BASE64_STANDARD.encode(bytes)),width:320,height:1,source_width:None,source_height:None};
+        assert!(write_preview(&cache,"untrusted",image).is_err());
+        let oversized=crate::preview::Thumbnail{data_url:format!("data:image/png;base64,{}","A".repeat(524312)),width:1,height:1,source_width:None,source_height:None};
+        assert!(write_preview(&cache,"untrusted",oversized).is_err());
+        let mut image=local(&_dir.path().join("Published 王's image.png")).unwrap();
+        image.width=1;
+        assert!(write_preview(&cache,"untrusted",image).is_err());
+        assert!(!cache.exists(),"Rejected pixels must not create cache files");
+        // A legitimate noisy native preview may exceed the on-disk PNG cap; it still shrinks safely.
+        let mut seed=42u32;
+        let pixels=image::RgbaImage::from_fn(320,240,|_,_|{seed=seed.wrapping_mul(1664525).wrapping_add(1013904223);image::Rgba(seed.to_le_bytes())});
+        let mut png=std::io::Cursor::new(Vec::new());
+        image::DynamicImage::ImageRgba8(pixels).write_to(&mut png,image::ImageFormat::Png).unwrap();
+        let bytes=png.into_inner();assert!(bytes.len()>262144);
+        write_preview(&cache,"bounded",crate::preview::Thumbnail{data_url:format!("data:image/png;base64,{}",base64::prelude::BASE64_STANDARD.encode(bytes)),width:320,height:240,source_width:None,source_height:None}).unwrap();
+        assert!(std::fs::metadata(cache.join("bounded.png")).unwrap().len()<=262144);
+        let image=read_cached(&cache,"bounded").unwrap();assert!(image.width<=256&&image.height<=192);
+    }
     #[test]
     fn persistence_child(){
         let Some(root)=std::env::var_os("CLIPCLIPGO_PERSISTENCE_CHILD") else{return;};let root=PathBuf::from(root);
