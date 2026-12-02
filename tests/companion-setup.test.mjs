@@ -24,7 +24,7 @@ test('complete offline unpacked package and host sidecar are mapped into the app
  for(const file of files)assert.ok((await readFile(new URL(file,folder))).length>0,file);
  assert.equal((await readFile(new URL('fonts/Montserrat-Variable.ttf',folder))).readUInt32BE(0),0x00010000);
  assert.match(await readFile(new URL('fonts/OFL.txt',folder),'utf8'),/SIL OPEN FONT LICENSE/);
- const config=JSON.parse(await readFile('src-tauri/tauri.conf.json'));assert.equal(config.bundle.resources['../browser-companion/extension/'],'extension/');assert.ok(config.bundle.externalBin.includes('binaries/clipclipgo-native-host'));assert.equal(config.identifier,'com.clipclipgo.app');
+ const config=JSON.parse(await readFile('src-tauri/tauri.conf.json'));assert.equal(config.bundle.resources['../browser-companion/extension/'],'extension/');assert.deepEqual(config.bundle.externalBin,[]);assert.match(await readFile('src-tauri/installer/hooks.nsh','utf8'),/runtime\\clipclipgo-native-host\.exe/);assert.equal(config.identifier,'com.clipclipgo.app');
 });
 test('sidecar bootstrap preserves parent configuration and matches Tauri debug/release profile',()=>{
  const env={TAURI_ENV_DEBUG:'false',TAURI_CONFIG:JSON.stringify({identifier:'com.clipclipgo.app',bundle:{externalBin:['original'],resources:{original:'original'},active:true}})};

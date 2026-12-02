@@ -1,4 +1,5 @@
 pub mod assets;
+pub mod recovery;
 pub mod setup;
 pub mod shared;
 pub mod windows;
@@ -25,6 +26,7 @@ pub struct Runtime {
     error: Arc<Mutex<Option<String>>>,
     waiting: Arc<AtomicBool>,
     wait_until: Arc<AtomicU64>,
+    bridge_setup: Arc<recovery::Coordinator>,
 }
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -37,6 +39,7 @@ pub struct Status {
     pub extension_id: Option<String>,
     pub bridge_present: bool,
     pub extension_folder: Option<assets::ExtensionFolder>,
+    pub bridge_recovery: Option<recovery::Assessment>,
 }
 fn desktop() -> Result<PathBuf> {
     std::env::current_exe().map_err(|_| "Cannot locate ClipClipGO.".into())
@@ -46,20 +49,40 @@ pub fn production_root() -> Result<PathBuf> {
         std::env::var_os("LOCALAPPDATA").ok_or("Cannot locate per-user application data.")?;
     Ok(PathBuf::from(root).join("ClipClipGO/BrowserBridge/chrome"))
 }
+// Installer-only, called before files are removed. Reuse the in-app ownership,
+// reparse and individual-file safeguards; never inspect another user's profile.
+pub fn installer_remove_bridge(expected_version: Option<&str>) -> i32 {
+    // Older uninstallers must not call a newer app at a reused installation path
+    // and inadvertently remove the newer registration.
+    if expected_version != Some(env!("CARGO_PKG_VERSION")) { return 2; }
+    let result = bridge_base().and_then(|base| recovery::remove_owned(&base, &desktop()?, &setup::ChromeRegistry));
+    match result {
+        Ok(true) => 0,
+        Ok(false) => 2,
+        // Unknown/foreign state is preserved and must not block app removal.
+        Err(_) => 2,
+    }
+}
 #[cfg(debug_assertions)]
 fn development_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../.browser-companion/chrome")
 }
 fn active_root() -> Result<PathBuf> {
     #[cfg(debug_assertions)]
-    if setup::ChromeRegistry.get()?.is_some_and(|value| {
-        setup::same_path(Path::new(&value), &development_root().join(setup::MANIFEST))
-    }) {
-        return development_root()
-            .canonicalize()
-            .map_err(|_| "Cannot locate development registration.".into());
+    {
+        return Ok(development_root());
     }
-    production_root()
+    #[cfg(not(debug_assertions))]
+    recovery::current_root(&bridge_base()?, &desktop()?, &setup::bundled_host(&desktop()?, false)?, None)
+}
+fn bridge_base() -> Result<PathBuf> {
+    production_root()?.parent().map(Path::to_owned).ok_or("Cannot locate bridge base.".into())
+}
+fn development_bridge() -> Option<PathBuf> {
+    #[cfg(debug_assertions)]
+    { Some(development_root()) }
+    #[cfg(not(debug_assertions))]
+    { None }
 }
 fn extension_folder() -> Result<assets::ExtensionFolder> {
     let app = desktop()?;
@@ -74,8 +97,12 @@ fn trusted_config() -> Result<(setup::HostConfig, PathBuf)> {
     let root = active_root()?;
     let c = setup::config(&root)?;
     setup::validate_manifest(&root, &c)?;
-    if c.desktop_path.canonicalize().ok() != desktop()?.canonicalize().ok() {
-        return Err("Bridge belongs to another ClipClipGO installation.".into());
+    if !setup::same_path(&c.desktop_path, &desktop()?) {
+        return Err("Bridge ownership mismatch: desktopPath. Review Recover / Use this installation in the setup guide.".into());
+    }
+    let host = setup::bundled_host(&desktop()?, cfg!(debug_assertions))?;
+    if setup::digest(&host)? != c.host_sha256 {
+        return Err("Bridge host version needs repair. Use Connect / Finish setup with the saved extension ID to refresh the native host from this installation.".into());
     }
     let registered = setup::ChromeRegistry
         .get()?
@@ -96,7 +123,7 @@ impl Runtime {
     pub fn start(&self, app: tauri::AppHandle) -> Result<()> {
         let runtime = self.clone();
         let stop = self.stop.clone();
-        windows::serve(windows::pipe_name()?, stop, move |message, client| {
+        windows::serve(windows::pipe_name(&desktop()?)?, stop, move |message, client| {
             let request = &message.request;
             let trusted = trusted_config().and_then(|(c, root)| {
                 if sender_id(&message.origin)? != c.extension_id
@@ -127,6 +154,17 @@ impl Runtime {
             }
             reply
         })?;
+        // The secured pipe is bound first. Recovery is optional background work:
+        // it is not awaited by shell/splash readiness and never resets handoff.
+        let runtime = self.clone();
+        tauri::async_runtime::spawn_blocking(move || {
+            let _ = runtime.bridge_setup.startup_once(!cfg!(debug_assertions), || {
+                if runtime.stop.load(Ordering::SeqCst) { return Ok(false); }
+                let app = desktop()?;
+                let host = setup::bundled_host(&app, false)?;
+                recovery::startup_recover(&bridge_base()?, &app, &host, &setup::ChromeRegistry)
+            });
+        });
         Ok(())
     }
     pub fn record_start_error(&self, e: String) {
@@ -263,29 +301,46 @@ impl Runtime {
             bridge_present: ready || id.is_some(),
             extension_id: id,
             extension_folder: None,
+            bridge_recovery: None,
         }
     }
 }
 #[tauri::command]
 pub async fn companion_status(state: tauri::State<'_, Runtime>) -> Result<Status> {
     let runtime = state.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || {
-        let c = trusted_config().ok();
+    tauri::async_runtime::spawn_blocking(move || runtime.bridge_setup.read(|startup_failure| {
+        let checked = trusted_config();
+        let diagnostic = checked.as_ref().err().cloned();
+        let c = checked.ok();
+        let ready = c.is_some();
+        let app = desktop()?;
+        let host = setup::bundled_host(&app, cfg!(debug_assertions))?;
+        let recovery = recovery::assess(&bridge_base()?, &app, &host, development_bridge().as_deref(), &setup::ChromeRegistry);
+        let saved_id = recovery.extension_id.clone();
         let mut status = runtime.status(
             setup::Distribution::bundled().published().is_ok(),
-            c.is_some(),
+            ready,
             setup::browser_choice(),
-            c.map(|(c, _)| c.extension_id),
+            c.map(|(c, _)| c.extension_id).or(saved_id),
         );
         status.extension_folder = extension_folder().ok();
         status.bridge_present = active_root().is_ok_and(|root| root.join(setup::CONFIG).exists());
-        if status.bridge_present && status.extension_id.is_none() && status.phase != "unavailable" {
+        if status.bridge_present && !ready && status.phase != "unavailable" {
             status.phase = "unavailable".into();
-            status.message =
-                "Desktop bridge needs repair. Run setup again or remove the owned bridge.".into();
+            status.message = diagnostic.unwrap_or_else(|| "Desktop bridge needs repair. Run setup again or remove the owned bridge.".into());
+        }
+        if !ready && (recovery.can_recover || recovery.kind == "blocked") {
+            status.phase = "unavailable".into();
+            status.message = recovery.message.clone();
+        }
+        status.bridge_present |= recovery.extension_id.is_some();
+        status.bridge_recovery = Some(recovery);
+        if startup_failure.is_some() && !ready {
+            status.phase = "unavailable".into();
+            status.message = "Automatic bridge repair failed. Open Extension Installation Guide to retry recovery or collect the read-only diagnostic.".into();
         }
         Ok(status)
-    })
+    }))
     .await
     .map_err(|_| "Could not check browser companion setup.")?
 }
@@ -293,6 +348,7 @@ pub async fn companion_status(state: tauri::State<'_, Runtime>) -> Result<Status
 pub async fn connect_browser_companion(
     state: tauri::State<'_, Runtime>,
     extension_id: String,
+    recover: Option<bool>,
 ) -> Result<Status> {
     let id = extension_id.trim().to_owned();
     if !shared::extension_id(&id) {
@@ -301,15 +357,11 @@ pub async fn connect_browser_companion(
         );
     }
     let runtime = state.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || {
+    tauri::async_runtime::spawn_blocking(move || runtime.bridge_setup.setup(|| {
         let folder = extension_folder()?;
         let app = desktop()?;
-        let host = app
-            .parent()
-            .ok_or("Cannot locate the native host.")?
-            .join(setup::HOST_EXE);
-        let root = active_root()?;
-        setup::register(&root, &app, &host, &id, &setup::ChromeRegistry)?;
+        let host = setup::bundled_host(&app, cfg!(debug_assertions))?;
+        recovery::connect(&bridge_base()?, &app, &host, development_bridge().as_deref(), &id, recover.unwrap_or(false), &setup::ChromeRegistry)?;
         runtime.begin_waiting();
         let mut status = runtime.status(
             setup::Distribution::bundled().published().is_ok(),
@@ -319,7 +371,7 @@ pub async fn connect_browser_companion(
         );
         status.extension_folder = Some(folder);
         Ok(status)
-    })
+    }))
     .await
     .map_err(|_| "Could not prepare the browser bridge.")?
 }
@@ -369,18 +421,14 @@ pub async fn setup_browser_companion(
         return Err("Chrome is the initial browser target. Other browsers are unsupported.".into());
     }
     let runtime = state.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || {
+    tauri::async_runtime::spawn_blocking(move || runtime.bridge_setup.setup(|| {
         let d = setup::Distribution::bundled();
         let (id, listing) = d.published()?;
         let chrome = windows::chrome_path()
             .ok_or("Chrome was not found. Choose a supported installation.")?;
         let app = desktop()?;
-        let host = app
-            .parent()
-            .ok_or("Cannot locate native host.")?
-            .join(setup::HOST_EXE);
-        let root = production_root()?;
-        setup::register(&root, &app, &host, id, &setup::ChromeRegistry)?;
+        let host = setup::bundled_host(&app, cfg!(debug_assertions))?;
+        recovery::connect(&bridge_base()?, &app, &host, development_bridge().as_deref(), id, false, &setup::ChromeRegistry)?;
         // Only the validated store listing and a canonical registered Chrome executable are launched.
         use std::os::windows::process::CommandExt;
         std::process::Command::new(chrome)
@@ -392,27 +440,34 @@ pub async fn setup_browser_companion(
             })?;
         runtime.begin_waiting();
         Ok(runtime.status(true, true, setup::browser_choice(), Some(id.into())))
-    })
+    }))
     .await
     .map_err(|_| "Browser setup could not complete.")?
 }
 #[tauri::command]
 pub async fn remove_browser_bridge(state: tauri::State<'_, Runtime>) -> Result<()> {
     let runtime = state.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || {
-        setup::remove(&active_root()?, &desktop()?, &setup::ChromeRegistry)?;
+    tauri::async_runtime::spawn_blocking(move || runtime.bridge_setup.setup(|| {
+        if !recovery::remove_owned(&bridge_base()?, &desktop()?, &setup::ChromeRegistry)? {
+            return Err("This installation does not own the active registration. Use Recover / Use this installation to switch a recognizable bridge; no other installation's files were removed.".into());
+        }
         let mut i = runtime.inner.lock().unwrap();
         i.pending = None;
         i.last_seen = 0;
         runtime.waiting.store(false, Ordering::SeqCst);
         Ok(())
-    })
+    }))
     .await
     .map_err(|_| "Bridge removal could not complete.")?
 }
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn mismatched_old_uninstaller_is_rejected_before_accessing_live_registration() {
+        assert_eq!(installer_remove_bridge(None), 2);
+        assert_eq!(installer_remove_bridge(Some("not-the-current-release")), 2);
+    }
     #[test]
     fn handoff_is_bounded_and_expired_or_protected_sources_are_rejected() {
         let runtime = Runtime::default();

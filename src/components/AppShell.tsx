@@ -6,10 +6,13 @@ import WindowHeader from './WindowHeader';
 import BrandMark from './BrandMark';
 export default function AppShell({ activePage, onNavigate, children }: { activePage: PageName; onNavigate: (page: PageName) => void; children: ReactNode }) {
   const navigation=useRef<HTMLElement>(null),highlight=useRef<HTMLDivElement>(null);
-  const content=useRef<HTMLDivElement>(null),previousPage=useRef(activePage);
+  const content=useRef<HTMLDivElement>(null),scrollport=useRef<HTMLElement>(null),previousPage=useRef(activePage);
   useLayoutEffect(()=>{
     if(previousPage.current===activePage)return;
     previousPage.current=activePage;
+    // Keep one native scroll node. Replacing it during wheel/elastic scrolling
+    // can leave a retired compositor layer behind the new page's heading.
+    if(scrollport.current){scrollport.current.scrollTop=0;scrollport.current.scrollLeft=0;}
     if(document.documentElement.dataset.startup&&document.documentElement.dataset.startup!=='ready')return;
     const reduced=matchMedia('(prefers-reduced-motion: reduce)');
     if(reduced.matches)return;
@@ -41,8 +44,8 @@ export default function AppShell({ activePage, onNavigate, children }: { activeP
       </nav>
       <footer className="sidebar-footer"><p className="brand-attribution">GRYYMME © {new Date().getFullYear()}</p></footer>
     </aside>
-    <main key={activePage} id="main-content" tabIndex={-1} aria-label={activePage}>
+    <div className="main-viewport"><main ref={scrollport} id="main-content" tabIndex={-1} aria-label={activePage}>
       <div className="workspace"><header className="page-header"><h1>{activePage}</h1></header><div ref={content} className="page-content">{children}</div></div>
-    </main>
+    </main></div>
   </div>;
 }

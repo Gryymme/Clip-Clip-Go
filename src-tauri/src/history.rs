@@ -13,6 +13,8 @@ pub struct Record {
     pub id: String,
     pub task: String,
     pub title: String,
+    #[serde(default, skip_serializing_if="Option::is_none")]
+    pub diagnostics: Option<SavedDiagnostics>,
     pub status: String,
     pub started_at: u64,
     pub finished_at: u64,
@@ -29,6 +31,25 @@ pub struct Record {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all="camelCase", deny_unknown_fields)]
 pub struct ThumbnailReference { pub key:String, pub output:String, pub size:u64, pub modified:u64 }
+// History retains only a bounded execution summary, never engine stderr or browser context.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all="camelCase", deny_unknown_fields)]
+pub struct SavedDiagnostics { version:u8, items:Vec<DiagnosticSummary> }
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all="camelCase", deny_unknown_fields)]
+pub struct DiagnosticSummary { stage:String, engine:String, exit_code:Option<i32>, selected_ids:Vec<String> }
+impl SavedDiagnostics {
+    fn sanitize(mut self) -> Option<Self> {
+        if self.version!=1 {return None;}
+        self.items=self.items.into_iter().rev().take(12).filter_map(|mut item| {
+            if !["inspecting","downloading","source validation","merging","converting","finalizing","final validation"].contains(&item.stage.as_str())||!["yt-dlp","FFmpeg","FFprobe"].contains(&item.engine.as_str()){return None;}
+            item.selected_ids=item.selected_ids.into_iter().filter(|id|!id.is_empty()&&id.len()<=80&&id.bytes().all(|b|b.is_ascii_alphanumeric()||b"_.-".contains(&b))).take(8).collect();
+            Some(item)
+        }).collect();
+        self.items.reverse();
+        (!self.items.is_empty()).then_some(self)
+    }
+}
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct PublishedFile {
@@ -119,6 +140,42 @@ fn clean(s: &str, max: usize) -> String {
     }
     s.chars().filter(|c| !c.is_control()).take(max).collect()
 }
+fn clean_title(value:&str)->String {
+    let mut result=String::new();
+    for (n,line) in value.lines().enumerate() {
+        if n>0 {result.push(' ');}
+        let lower=line.to_ascii_lowercase();let mut i=0;
+        while i<line.len() {
+            let previous=line[..i].chars().next_back();
+            let boundary=previous.is_none_or(|c|!c.is_ascii_alphanumeric()&&c!='_'&&c!='-');
+            let rest=&lower[i..];
+            if boundary {
+                if ["authorization:","proxy-authorization:","cookie:","set-cookie:","referer:"].iter().any(|key|rest.starts_with(key)){result.push_str("[redacted]");break;}
+                let url=rest.split_once("://").is_some_and(|(scheme,_)|!scheme.is_empty()&&scheme.len()<=31&&scheme.as_bytes()[0].is_ascii_alphabetic()&&scheme.bytes().all(|b|b.is_ascii_alphanumeric()||b"+.-".contains(&b)))||rest.strip_prefix("data:").is_some_and(|tail|tail.chars().next().is_some_and(|c|!c.is_whitespace()));
+                if url {
+                    while i<line.len() {let c=line[i..].chars().next().unwrap();if c.is_whitespace()||"<>\"'".contains(c){break;}i+=c.len_utf8();}
+                    result.push_str("[redacted URL]");continue;
+                }
+                let key=["access_token","refresh_token","access-token","refresh-token","api_key","api-key","apikey","x-api-key","client_secret","x-amz-signature","x-goog-signature","token","signature","password","secret","credential"].into_iter().find(|key|rest.strip_prefix(key).is_some_and(|suffix|suffix.trim_start().starts_with([':', '='])));
+                if key.is_some()||rest.starts_with("bearer ") {
+                    i+=key.map_or(7,str::len);
+                    while i<line.len()&&line[i..].starts_with(char::is_whitespace){i+=line[i..].chars().next().unwrap().len_utf8();}
+                    if key.is_some(){i+=1;while i<line.len()&&line[i..].starts_with(char::is_whitespace){i+=line[i..].chars().next().unwrap().len_utf8();}}
+                    let quote=line[i..].chars().next().filter(|c|*c=='\"'||*c=='\'');if quote.is_some(){i+=1;}
+                    while i<line.len(){let c=line[i..].chars().next().unwrap();if quote.map_or(c.is_whitespace()||",;".contains(c),|q|c==q){break;}i+=c.len_utf8();}
+                    if quote.is_some()&&i<line.len(){i+=1;}
+                    result.push_str("[redacted]");continue;
+                }
+                let word=&line[i..line[i..].find(|c:char|c.is_whitespace()||"<>\"'".contains(c)).map_or(line.len(),|end|i+end)];
+                let jwt=word.starts_with("eyJ")&&word.split('.').count()==3&&word.len()>20;
+                let credential=["ghp_","gho_","ghu_","ghs_","ghr_","github_pat_"].iter().any(|prefix|word.starts_with(prefix))||word.strip_prefix("sk-").is_some_and(|v|v.bytes().take(20).filter(u8::is_ascii_alphanumeric).count()==20);
+                if jwt||credential {i+=word.len();result.push_str("[redacted]");continue;}
+            }
+            let c=line[i..].chars().next().unwrap();i+=c.len_utf8();if !c.is_control(){result.push(c);}
+        }
+    }
+    result.trim().chars().take(300).collect()
+}
 impl Record {
     fn sanitize(mut self) -> Result<Self> {
         if self.id.len() > 100
@@ -137,7 +194,8 @@ impl Record {
             return Err("Invalid History record.".into());
         }
         if self.thumbnail.as_ref().is_some_and(|t|t.key!=self.id||(!self.published_files.iter().any(|p|p.path==t.output)&&self.output.as_ref()!=Some(&t.output))) {self.thumbnail=None;}
-        self.title = clean(&self.title, 300);
+        self.title = clean_title(&self.title);
+        self.diagnostics = self.diagnostics.and_then(SavedDiagnostics::sanitize);
         self.source = clean(&self.source, 300);
         self.summary = clean(&self.summary, 300);
         // Persist only fixed failure categories, never arbitrary native diagnostics.
@@ -172,6 +230,11 @@ impl Record {
                 })
             {
                 return Err("Invalid publication target".into());
+            }
+        }
+        if self.title.is_empty()||self.title=="[redacted]" {
+            if let Some(name)=self.published_files.first().map(|p|p.path.as_str()).or(self.output.as_deref()).and_then(|p|Path::new(p).file_name()).and_then(|n|n.to_str()) {
+                self.title=clean_title(name);
             }
         }
         Ok(self)
@@ -391,6 +454,7 @@ mod tests {
             id: format!("attempt-{n}"),
             task: "Converter".into(),
             title: "Fixture 王秀英".into(),
+            diagnostics: None,
             status: status.into(),
             started_at: 1,
             finished_at: n + 1,
@@ -527,6 +591,39 @@ mod tests {
             )
             .is_err());
         assert!(s.saved.unwrap().records.is_empty());
+    }
+    #[test]
+    fn titles_preserve_human_text_and_redact_only_sensitive_portions() {
+        let fixtures:serde_json::Value=serde_json::from_str(include_str!("../../tests/fixtures/history-titles.json")).unwrap();
+        for case in fixtures.as_array().unwrap() {
+            let input=case["input"].as_str().unwrap();let expected=case["expected"].as_str().unwrap();
+            assert_eq!(clean_title(input),expected);assert_eq!(clean_title(&clean_title(input)),expected);
+            let mut r=record(1,"completed");r.title=input.into();assert_eq!(r.sanitize().unwrap().title,expected);
+        }
+        assert_eq!(clean_title(&"🦊".repeat(400)).chars().count(),300);
+    }
+    #[test]
+    fn legacy_redacted_title_recovers_output_filename_without_fetching() {
+        let mut r=record(1,"completed");r.title="[redacted]".into();r.output=Some(r"C:\Fixture outputs\Secret Cookie recipe.webm".into());
+        assert_eq!(r.clone().sanitize().unwrap().title,"Secret Cookie recipe.webm");
+        r.output=None;assert_eq!(r.clone().sanitize().unwrap().title,"[redacted]");
+        r.output=Some(r"C:\Fixture outputs\Pages".into());r.published_files=vec![PublishedFile{path:r"C:\Fixture outputs\Pages\Published page.png".into(),size:1,modified:1,identity:String::new()}];
+        assert_eq!(r.sanitize().unwrap().title,"Published page.png");
+    }
+    #[test]
+    fn diagnostics_summary_is_versioned_bounded_and_survives_restart_without_logs() {
+        let d=dir();let path=d.path().join("history.json");let mut r=record(1,"failed");
+        let raw=serde_json::json!({"version":1,"items":(0..20).map(|_|serde_json::json!({"stage":"downloading","engine":"yt-dlp","exitCode":1,"selectedIds":["137","140","https://cdn.test/?token=private"]})).collect::<Vec<_>>()});
+        r.diagnostics=Some(serde_json::from_value(raw.clone()).unwrap());
+        Store::default().change(&path,Change::Append{record:r}).unwrap();
+        let mut restarted=Store::default();let loaded=&restarted.load(&path).unwrap().records[0];
+        assert_eq!(loaded.diagnostics.as_ref().unwrap().items.len(),12);
+        assert_eq!(loaded.diagnostics.as_ref().unwrap().items[0].selected_ids,vec!["137","140"]);
+        let json=std::fs::read_to_string(&path).unwrap();assert!(!json.contains("private"));assert!(!json.contains("detail"));
+        let mut invalid=raw.clone();invalid["version"]=serde_json::json!(2);assert!(serde_json::from_value::<SavedDiagnostics>(invalid).unwrap().sanitize().is_none());
+        let mut invalid=raw.clone();invalid["items"][0]["detail"]=serde_json::json!("Cookie: private");assert!(serde_json::from_value::<SavedDiagnostics>(invalid).is_err());
+        let invalid=serde_json::json!({"version":1,"items":[{"stage":"Cookie: private","engine":"yt-dlp","exitCode":null,"selectedIds":[]}]});assert!(serde_json::from_value::<SavedDiagnostics>(invalid).unwrap().sanitize().is_none());
+        let mut old=serde_json::to_value(loaded).unwrap();old.as_object_mut().unwrap().remove("diagnostics");assert!(serde_json::from_value::<Record>(old).unwrap().sanitize().unwrap().diagnostics.is_none());
     }
     #[test]
     fn privacy_allowlist_and_status_validation() {
@@ -672,6 +769,7 @@ mod removal_tests {
             id: "fixture".into(),
             task: "Converter".into(),
             title: "Generated fixtures".into(),
+            diagnostics: None,
             status: "completed".into(),
             started_at: 1,
             finished_at: 2,
@@ -940,7 +1038,7 @@ mod thumbnail_tests {
         let root=Path::new(env!("CARGO_MANIFEST_DIR")).join("target/history-persistence-fixtures");std::fs::create_dir_all(&root).unwrap();
         let dir=tempfile::tempdir_in(root).unwrap();let history=dir.path().join("history-v1.json");let cache=dir.path().join("history-thumbnails-v1");
         let output=dir.path().join("Published 王's image.png");image::RgbaImage::from_pixel(640,360,image::Rgba([30,70,100,255])).save(&output).unwrap();
-        let record=Record{id:"persistent-job".into(),task:"Converter".into(),title:"Generated fixture".into(),status:"completed".into(),started_at:1,finished_at:2,summary:"PNG".into(),source:"source.png".into(),output:Some(output.to_string_lossy().into()),published_files:publication_files(&output),failure:None,category:"image".into(),thumbnail:None};
+        let record=Record{id:"persistent-job".into(),task:"Converter".into(),title:"Generated fixture".into(),diagnostics:None,status:"completed".into(),started_at:1,finished_at:2,summary:"PNG".into(),source:"source.png".into(),output:Some(output.to_string_lossy().into()),published_files:publication_files(&output),failure:None,category:"image".into(),thumbnail:None};
         Store::default().change(&history,Change::Append{record}).unwrap();(dir,history,cache)
     }
     fn run(history:&Path,cache:&Path,generate:&mut impl FnMut(&Path)->Result<crate::preview::Thumbnail>,probe:&mut impl FnMut(&Path)->OutputState)->Result<crate::preview::Thumbnail>{

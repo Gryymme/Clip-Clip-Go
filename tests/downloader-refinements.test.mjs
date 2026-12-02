@@ -32,8 +32,8 @@ test('R1/R2 formatting and container edits never change selected track identity'
  let settings=inspectionSettings(media);
  for(const format of ['webm','mkv','mp4']){settings=changeSettings(settings,{format},contract.encoders.map(e=>e.id));audioTrackLabel(track);assert.equal(settings.audioTrack,track.id);}
 });
-test('R7 status cards keep queued feedback and live stages without finished result panels',async()=>{
- const server=await createServer({server:{middlewareMode:true,hmr:false},appType:'custom'});
+test('feature status cards retain stages, progress, cancel and errors without active Queue summaries or empty cards',async()=>{
+ const server=await createServer({server:{middlewareMode:true,hmr:false},optimizeDeps:{noDiscovery:true,include:[]},appType:'custom'});
  try{
   const {JobStatus}=await server.ssrLoadModule('/src/converter/ConversionControls.tsx');
   const view=controller=>render(h(JobStatus,{controller}));
@@ -41,9 +41,23 @@ test('R7 status cards keep queued feedback and live stages without finished resu
   assert.equal(view({job:{phase:'succeeded'},lastEntry:{status:'completed'}}),'');
   const waiting=view({job:null,lastEntry:{status:'waiting',title:'Disposable fixture',type:'Images to PDF'}});
   assert.match(waiting,/class="process-status"/);assert.match(waiting,/Added to Queue/);assert.match(waiting,/role="status"/);
-  for(const format of ['mp4','pdf','png']){
-   const active=view({job:{phase:'cancelling',format,message:'Cancelling safely',percent:null,pagesTotal:2,pagesDone:1,inputPath:'fixture',destination:'fixture-out'},cancel:()=>{},cancelling:true});
-   assert.match(active,/conversion-job workflow-section process-status/);assert.match(active,/role="status"/);assert.match(active,/<progress/);assert.match(active,/disabled=""/);
+  for(const type of ['Converter','Images to PDF','Merge PDF']){
+   for(const status of ['running','cancelling']){
+    const lastEntry={status,title:'Disposable fixture',type};
+    assert.equal(view({job:null,lastEntry}),'');
+    const active=view({job:{phase:status,format:'pdf',message:'Processing fixture pages',percent:30,pagesTotal:2,pagesDone:1,inputPath:'fixture',destination:'fixture-out'},lastEntry,cancel:()=>{},cancelling:status==='cancelling'});
+    assert.match(active,/conversion-job workflow-section process-status/);assert.match(active,/role="status"/);assert.match(active,/<progress/);assert.match(active,/Processing fixture pages/);assert.match(active,/Cancel conversion|Cancelling/);
+    assert.ok(!active.includes('queue-notice')&&!active.includes('See Queue for session results'));
+   }
   }
+  const {ConversionActions}=await server.ssrLoadModule('/src/converter/ConversionControls.tsx');
+  assert.match(render(h(ConversionActions,{file:null,controller:{job:null,images:[],error:'Retry this failed conversion',canConvert:false}})),/role="alert"[\s\S]*Retry this failed conversion/);
+  const {default:Downloader,DownloadStatus}=await server.ssrLoadModule('/src/downloader/Downloader.tsx');
+  const {initialSettings}=await server.ssrLoadModule('/src/downloader/model.ts');
+  const controller={settings:initialSettings,url:'',folder:null,change(){},cancel(){},error:'Retry this failed download',job:{stage:'downloading',message:'Receiving selected source',percent:25,progressKind:'exact',bytes:100,total:400,speed:20},lastEntry:{status:'running',title:'Fixture',type:'Downloader'}};
+  const active=render(h(DownloadStatus,{controller}));
+  assert.match(active,/process-status/);assert.match(active,/Receiving selected source/);assert.match(active,/<progress/);assert.match(active,/>Cancel<\/button>/);assert.ok(!active.includes('queue-notice'));
+  const full=render(h(Downloader,{controller}));assert.match(full,/role="alert"[\s\S]*Retry this failed download/);
+  const idle=render(h(Downloader,{controller:{...controller,job:null,error:null}}));assert.ok(!idle.includes('process-status'));
  }finally{await server.close();}
 });

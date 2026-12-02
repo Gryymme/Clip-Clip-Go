@@ -2,6 +2,7 @@ import {pruneHistoryPreviews,historyPreviewDrain} from './retainPreview.ts';
 import {invoke,isTauri} from '@tauri-apps/api/core';
 import {useSyncExternalStore} from 'react';
 import type {HistoryRecord} from './model';
+import {savedTitle} from './title.ts';
 export interface HistoryState {records:HistoryRecord[];enabled:boolean;loading:boolean;error?:string}
 export class HistoryStore {
  private state:HistoryState={records:[],enabled:true,loading:true};
@@ -12,7 +13,7 @@ export class HistoryStore {
  getSnapshot=()=>this.state;
  drain=()=>this.tail.then(()=>historyPreviewDrain());
  change(change:unknown){
-  this.tail=this.tail.then(async()=>{try{const saved=await this.transport(change);this.state={records:saved.records,enabled:saved.enabled,loading:false};pruneHistoryPreviews(saved.records.map(r=>r.id));}
+  this.tail=this.tail.then(async()=>{try{const saved=await this.transport(change);this.state={records:saved.records.map(record=>typeof record.title==='string'?{...record,title:savedTitle(record)}:record),enabled:saved.enabled,loading:false};pruneHistoryPreviews(saved.records.map(r=>r.id));}
    catch{this.state={...this.state,loading:false,error:'History is unavailable. Check app-data permissions/disk space or repair history-v1.json, then Retry. Unreadable files are preserved.'};}
    this.listeners.forEach(fn=>fn());});return this.tail;
  }

@@ -110,7 +110,8 @@ button { touch-action: manipulation; }
 .navigation-button:focus-visible { outline-offset: 1px; }
 /* Extend only the scrollport to the native edge. Keep content at its prior inset;
    the header and sidebar keep their own bounds and never share this scrolling. */
-main { grid-column: 2; grid-row: 2; min-inline-size: 0; min-block-size: 0; margin-inline-end: calc(-1 * var(--shell-inset)); margin-block-end: calc(-1 * var(--shell-inset)); overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; padding: var(--workspace-inset); padding-inline-end: calc(var(--workspace-inset) + var(--shell-inset)); padding-block-end: calc(var(--workspace-inset) + var(--shell-inset)); scrollbar-gutter: stable; overflow-wrap: anywhere; }
+.main-viewport { grid-column:2;grid-row:2;min-inline-size:0;min-block-size:0;margin-inline-end:calc(-1 * var(--shell-inset));margin-block-end:calc(-1 * var(--shell-inset));overflow:hidden;isolation:isolate; }
+main { block-size:100%; min-inline-size: 0; min-block-size: 0; overflow-y: auto; overflow-x: hidden; overscroll-behavior: none; overflow-anchor:none; padding: var(--workspace-inset); padding-inline-end: calc(var(--workspace-inset) + var(--shell-inset)); padding-block-end: calc(var(--workspace-inset) + var(--shell-inset)); scrollbar-gutter: stable; overflow-wrap: anywhere; }
 .workspace { min-inline-size: 0; max-inline-size: 64rem; margin-inline: auto; container-type: inline-size; }
 .page-header { margin-block-end: var(--space-5); }
 h1,h2,h3 { line-height: var(--leading-heading); text-wrap: balance; }
@@ -302,7 +303,7 @@ progress:indeterminate::-webkit-progress-value { background: transparent; }
 .companion-removal { margin-block-start: var(--space-4); padding: var(--space-4); background: var(--color-surface); border-radius: var(--radius-surface); }
 .companion-dialog { inline-size: min(40rem, calc(100vw - 2rem)); max-block-size: calc(100dvh - 2rem); overflow: hidden; padding: var(--space-1); color: var(--color-text); background: var(--color-dialog-background); border: 1px solid var(--color-dialog-border, var(--color-border)); border-radius: var(--radius-surface); transform-origin: center; }
 .companion-dialog-content { min-inline-size: 0; max-block-size: calc(100dvh - 2rem - 2px - 2 * var(--space-1)); padding: calc(var(--space-5) - var(--space-1)); overflow-y: auto; overflow-x: hidden; scrollbar-gutter: stable; scroll-padding-block: var(--space-5); border-radius: max(0px,calc(var(--radius-surface) - var(--space-1) - 1px)); }
-.companion-dialog::backdrop { background: var(--color-dialog-veil, rgb(0 0 0 / .6)); }
+.companion-dialog::backdrop { background: var(--color-dialog-veil, rgb(0 0 0 / .6)); backdrop-filter:none;filter:none; }
 .companion-dialog h2 { margin-block-start: 0; }
 .companion-dialog p, .companion-dialog li { overflow-wrap: anywhere; }
 .companion-dialog .companion-actions { justify-content: flex-end; margin-block-start: var(--space-5); }
@@ -333,6 +334,8 @@ progress:indeterminate::-webkit-progress-value { background: transparent; }
 .queue-source { max-block-size: 12rem; overflow: auto; }
 .queue-state { flex-shrink: 0; white-space: nowrap; font-size: var(--text-small); color: var(--color-secondary); }
 .queue-state[data-status="failed"] { color: var(--color-error); }
+.queue-state[data-status="completed"] { color: var(--color-success); }
+.queue-state[data-status="cancelling"] { color: var(--color-warning); }
 .queue-actions, .queue-pagination { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin-block-start: var(--space-4); }
 
 .queue-card { display: grid; grid-template-columns: 88px minmax(0, 1fr); gap: var(--space-4); align-items: start; }
@@ -418,7 +421,7 @@ summary,a{transition:color var(--motion-fast),background-color var(--motion-fast
   --color-surface: rgb(36 36 36 / .64);
   --color-border: rgb(255 255 255 / .10);
   --color-description: #c6c6c6;
-  --color-dialog-background: rgb(24 24 24 / .72);
+  --color-dialog-background: #181818;
   --color-dialog-border: rgb(255 255 255 / .16);
   --color-dialog-veil: rgb(0 0 0 / .28);
 }
@@ -429,16 +432,12 @@ summary,a{transition:color var(--motion-fast),background-color var(--motion-fast
   --color-surface: rgb(255 255 255 / .64);
   --color-border: rgb(0 0 0 / .09);
   --color-description: #454545;
-  --color-dialog-background: rgb(250 250 250 / .78);
+  --color-dialog-background: #fafafa;
   --color-dialog-border: rgb(0 0 0 / .16);
   --color-dialog-veil: rgb(0 0 0 / .16);
 }
 :root.backdrop-changing,:root.backdrop-changing * { transition-duration: 0ms !important; }
-/* Blur the stationary page veil, never the scaling modal. Desktop visibility
-   still comes from DWM + translucent window/shell, not backdrop-filter alone. */
-@supports (backdrop-filter: blur(1px)) {
-  :root[data-glass] .companion-dialog::backdrop { backdrop-filter: blur(12px); }
-}
+/* Modal dimming is CSS-only; native DWM Acrylic remains independent. */
 select option { background: var(--color-menu-background); }
 /* Unsupported/forced-color contexts keep solid presentation and focus. */
 @media (forced-colors:active) {
@@ -479,7 +478,7 @@ button[aria-busy=true]:enabled:active:not(:focus-visible),button[aria-busy=true]
 .removal-dialog-footer { flex:0 0 auto; display:flex; flex-wrap:wrap; justify-content:flex-end; gap:var(--space-3); padding:var(--space-3) var(--space-4); }
 
 /* Queue/History real media fills one rounded frame; icons retain their own sizing. */
-.queue-card > .file-preview,.queue-thumbnail-wrap { flex:0 0 88px; inline-size:88px; block-size:80px; border-radius:var(--radius-control); overflow:hidden; }
+.queue-card > .file-preview,.job-card-summary > .file-preview,.queue-thumbnail-wrap { flex:0 0 88px; inline-size:88px; block-size:80px; border-radius:var(--radius-control); overflow:hidden; }
 .queue-thumbnail-wrap > .file-preview { inline-size:100%; block-size:100%; border-radius:inherit; }
 .queue-card .file-preview :is(img,canvas) { display:block; width:100%; height:100%; max-width:none; max-height:none; flex:none; object-fit:cover; object-position:center; border-radius:inherit; }
 
@@ -495,3 +494,28 @@ textarea:disabled { color:var(--color-secondary); border-color:var(--color-borde
 .disclosure-panel[hidden] { display:none; }
 .disclosure-body { display:flow-root; min-inline-size:0; }
 .page-content { min-inline-size:0; }
+
+/* Popup cards are solid palette surfaces; native acrylic belongs to the shell. */
+.companion-dialog { backdrop-filter:none; }
+.companion-setup-dialog { inline-size:min(52rem,calc(100vw - 2rem)); }
+.companion-steps { font-size:var(--text-small); }
+.companion-steps strong { font-weight:var(--weight-medium); }
+.companion-steps .field-label { font-size:inherit; }
+.companion-id-row { display:grid;grid-template-columns:minmax(0,1fr) auto;gap:var(--space-3);align-items:center; }
+.companion-id-row .text-input { min-inline-size:0;inline-size:100%; }
+.companion-connection-status { margin-block-start:var(--space-3);padding:var(--space-4);border:1px solid var(--color-border);border-radius:var(--radius-surface);background:var(--color-menu-background); }
+.companion-connection-status [role=status] { display:grid;gap:var(--space-1); }
+.companion-connection-status [role=status] span { font-size:var(--text-description);color:var(--color-secondary); }
+.copy-feedback { margin-block-start:var(--space-2); }
+.job-card { display:block;cursor:pointer;transition:transform var(--motion-fast); }
+.job-card-summary { display:grid;grid-template-columns:88px minmax(0,1fr);gap:var(--space-4);align-items:center;min-inline-size:0; }
+.job-card-summary > :is(.file-preview,.queue-thumbnail-wrap) { transform:translateY(-4px); }
+.job-card .file-preview { flex-shrink:0; }
+.job-card .queue-card-heading { display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:start; }
+.job-card .queue-card-heading>div { min-inline-size:0; }
+.job-card .queue-state { flex-shrink:0;white-space:nowrap; }
+.job-card .history-disclosure { margin-inline-start:auto; }
+.job-card-details { padding-inline-start:calc(88px + var(--space-4)); }
+.job-card-details>.disclosure-body { padding-block-start:var(--space-3);min-inline-size:0; }
+@media(hover:hover) and (pointer:fine) and (prefers-reduced-motion:no-preference){.job-card:hover{transform:translateY(-1px)}}
+@container(max-width:20rem){.job-card .queue-card-heading{display:flex;flex-direction:column-reverse;align-items:stretch}.job-card .queue-state{align-self:flex-end;max-inline-size:100%;white-space:normal;overflow-wrap:anywhere}.job-card-details{padding-inline-start:0}}

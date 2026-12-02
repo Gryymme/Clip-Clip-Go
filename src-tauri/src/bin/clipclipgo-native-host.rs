@@ -71,7 +71,7 @@ fn run() -> Result<()> {
             )
         } else {
             match windows::exchange(
-                &windows::pipe_name()?,
+                &windows::pipe_name(&config.desktop_path)?,
                 &config.desktop_path,
                 &Envelope {
                     origin: origin.clone(),

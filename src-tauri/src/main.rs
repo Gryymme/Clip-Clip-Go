@@ -23,6 +23,9 @@ mod startup_position;
 mod text;
 
 fn main() {
+    if std::env::args().nth(1).as_deref() == Some("--installer-remove-bridge") {
+        std::process::exit(companion::installer_remove_bridge(std::env::args().nth(2).as_deref()));
+    }
     tauri::Builder::default()
         .manage(appearance::Appearance::default())
         .manage(history::Runtime::default())

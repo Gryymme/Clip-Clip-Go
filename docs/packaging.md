@@ -60,3 +60,50 @@ npm run tauri -- build --debug --no-bundle
 For a fresh environment, use `npm ci` and the documented preparation hooks with network access first. A later release build without an installer is `npm run tauri -- build --no-bundle`; an MSI build is `npm run tauri -- build --bundles msi` only after distribution/lifecycle blockers are resolved. The existing `desktop:build` hook compiles/stages the native host automatically. Do not copy the main executable alone.
 
 Manual acceptance: native choose/save/drop paths and collision/cancel behavior; representative HEIC/GIF/video/image/text/PDF jobs and queue close/cancellation; History thumbnails after restart and disposable-output recycling/recovery including locks/partial failure; Chrome load/reload/grant/revoke/regrant/redirect/SPA/native reconnect; Windows acrylic/opaque themes, corners, resizing and scaling. After packaging is authorized, check custom/per-user/Program Files paths, upgrade/move/uninstall ownership and resource completeness. Fixture tests do not establish those results.
+
+## Authorized NSIS build follow-up — 2026-11-29
+
+The current packaging target is unsigned Windows x64 NSIS, current-user scope,
+with offline WebView2 provisioning and installer Terms and Conditions. The
+original first-party code now uses MIT by explicit owner choice; branding has a
+separate policy. Publisher/signing identity is not invented. No installer is run
+by the build/inspection process. Historical audit results above remain historical.
+
+`NSIS_HOOK_PREUNINSTALL` invokes the narrow `--installer-remove-bridge` path before
+removing the app. It reuses current-user ownership/reparse checks, preserves
+foreign registrations, and aborts on unsafe/locked owned cleanup. The ordinary
+upgrade uninstaller uses the same hook. The extension is never force-installed;
+load the installed `extension` folder through the existing guided workflow.
+History, thumbnails, downloads, and shared WebView2 are not removed by this hook.
+A moved install with eligible recognizable orphaned state is repaired automatically
+by installed app 0.1.4, using the current host in a derived per-installation user-data
+directory and retaining old files. It also refreshes a recognized older host for
+the same desktop path. Live other/development installations require explicit setup.
+Unknown ownership remains blocked; an old executable is not required for recognized
+legacy state. See [bridge recovery](browser-companion.md#desktop-bridge-recovery-app-014).
+Installer cleanup supplies its version; mismatched old cleanup and registrations
+owned by newer/different installations are skipped without deleting their files.
+Upgrade/uninstall behavior remains a manual acceptance item.
+
+Build with `scripts/build-windows-installer.ps1`, which remaps workspace paths in
+Rust diagnostics and leaves all source/build trees intact. Supporting release
+notes describe exact payload inspection, signing status, supported Windows and
+outstanding public-distribution blockers. No architecture other than x64 is built.
+
+The setup executable embeds the production app, `runtime/` engines and host,
+`extension/`, `pdf/`, local fonts/icons/notices/terms and Microsoft's offline
+WebView2 installer. No loose candidate-folder file is read during installation
+or normal runtime. End users need only the setup executable; they must retain
+the installed resources. Internet is still needed for media downloads, and
+Chrome/its manually loaded companion are optional browser-handoff prerequisites.
+Source/compliance archives are distribution obligations, not runtime sidecars;
+checksums/manifests/notes are verification/documentation. The 0.1.1 candidate and
+subsequent rebuilds remain held from public upload until the existing exact
+FFmpeg/yt-dlp source/build-closure and final engine-notice gaps are resolved.
+Personal portfolio/GitHub-only purpose does not waive those requirements.
+
+## 1.1.0 Windows icon and terms
+
+Windows app/default window, taskbar, shortcut, Apps-list and NSIS installer/uninstaller icon references use the multi-resolution #181818 rounded-square variant. Internal sidebar/splash/extension marks remain separate and unchanged. Existing upgrade identity and AppUserModelID behavior are retained. Native shell/cache refresh is a manual check.
+
+The installer license page and notices/ClipClipGO/TERMS.txt use the exact owner-supplied 1.1.0 terms. Generated NSIS license encoding may differ, but paragraph text must match and the license page precedes directory selection. RELEASE-NOTES.md beside the setup retains the explicit public-distribution hold; source/material archives remain supporting assets rather than runtime prerequisites.

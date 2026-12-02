@@ -1,0 +1,30 @@
+[
+  {
+    "sha256": "C0C56F26D9C051CAC4D200C34C84E7AE9AAA853E01A982A1DF08B09931E518AE",
+    "version": "0.3.0",
+    "url": "https://raw.githubusercontent.com/dropbox/rust-alloc-no-stdlib/0a81fd6928ea3b33c8cd484aa4575d50ffb98012/LICENSE",
+    "name": "alloc-stdlib",
+    "file": "LICENSE"
+  },
+  {
+    "sha256": "0DCF41516E608BBCB6CDC5229FEB7B86FE4A643B85E7DF251133C93408FDAC73",
+    "version": "0.39.1",
+    "url": "https://raw.githubusercontent.com/wravery/webview2-rs/edc2caf886175ccaebe86078c9cfe1ae2a187328/LICENSE",
+    "name": "webview2-com",
+    "file": "LICENSE"
+  },
+  {
+    "sha256": "0DCF41516E608BBCB6CDC5229FEB7B86FE4A643B85E7DF251133C93408FDAC73",
+    "version": "0.8.1",
+    "url": "https://raw.githubusercontent.com/wravery/webview2-rs/dffa41a8a46d3f5565eefbff2de57d38d399f158/LICENSE",
+    "name": "webview2-com-macros",
+    "file": "LICENSE"
+  },
+  {
+    "sha256": "0DCF41516E608BBCB6CDC5229FEB7B86FE4A643B85E7DF251133C93408FDAC73",
+    "version": "0.39.1",
+    "url": "https://raw.githubusercontent.com/wravery/webview2-rs/edc2caf886175ccaebe86078c9cfe1ae2a187328/LICENSE",
+    "name": "webview2-com-sys",
+    "file": "LICENSE"
+  }
+]

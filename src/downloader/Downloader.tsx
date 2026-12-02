@@ -1,6 +1,5 @@
 import Disclosure from '../components/Disclosure';
 import {QueueNotice} from '../queue/Queue';
-import {finished} from '../queue/scheduler';
 import {captureLoadedThumbnail} from './thumbnailSnapshot';
 import {displayPath, displayPathText} from '../pathDisplay';
 import {useState,type ReactNode} from 'react';
@@ -24,7 +23,6 @@ export function DownloadStatus({controller:c}:{controller:DownloaderController})
  const stream=j.stage==='downloading'&&j.stream&&j.streams?'Source '+j.stream+' of '+j.streams:null;
  const amount=j.percent===null?null:(j.progressKind==='estimated'?'About ':'')+Math.floor(j.percent)+'%'+(j.progressKind==='fragments'?' of fragments':'');
  return <section className="conversion-job workflow-section download-job process-status" aria-labelledby="download-status">
-  {c.lastEntry&&<QueueNotice entry={c.lastEntry}/>}
   <h2 id="download-status">{names[j.stage]??'Download status'}</h2>
   <p className="job-message" data-phase={j.stage} role="status">{j.stage==='inspecting'?'Inspecting the link, please wait...':displayPathText(j.message)}</p>
   {busy&&<><progress max={100} value={j.percent??undefined} aria-label={(stream??names[j.stage]??'Download')+' progress'} aria-valuetext={j.percent===null?'Total unavailable':(j.progressKind==='estimated'?'Estimated ':'')+Math.floor(j.percent)+' percent'}/>
@@ -78,7 +76,7 @@ export default function Downloader({controller:c,companion,onBrowserSetup}:{cont
  <section className="workflow-section destination-section" aria-labelledby="download-destination"><h2 id="download-destination">Destination</h2><p className="field-help download-path" dir="auto">{c.folder?displayPath(`${c.folder}\\${c.name}.${s.format}`):'Choose the output location and filename in the Save dialog. Existing files are protected.'}</p><button type="button" className="button button-primary" disabled={disabled||!c.plan||Boolean(c.planError)} onClick={()=>void c.start()}>{c.pending?'Preparing…':c.queueBusy?'Add to queue':`Download ${s.format.toUpperCase()}`}</button></section>
  </>}
  {c.otherBusy&&<p className="field-help" role="status">Another conversion is active. Finish or cancel it before downloading.</p>}
- {!active(c.job)&&c.lastEntry&&!finished(c.lastEntry.status)&&<section className="process-status"><QueueNotice entry={c.lastEntry}/></section>}
+ {!active(c.job)&&c.lastEntry?.status==='waiting'&&<section className="process-status"><QueueNotice entry={c.lastEntry}/></section>}
  <DownloadStatus controller={c}/>
  {c.capabilities&&<Disclosure className="engine-details field-help"><summary>Supported links and engines</summary><p>yt-dlp {c.capabilities.ytDlp} · Deno {c.capabilities.deno} · bundled FFmpeg / FFprobe</p><p>Site support varies. One completed item at a time. No playlists, live streams, login/cookie imports, DRM bypass or automatic engine updates.</p></Disclosure>}
  </div>;

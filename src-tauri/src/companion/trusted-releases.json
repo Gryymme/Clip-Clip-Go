@@ -1,0 +1,22 @@
+[
+  {
+    "desktop_sha256": "5490299d27ecae89da276c5e37fcd83ba6652d567af028c5aa7404de29b9d110",
+    "host_sha256": "dbced3db0d19da4ede69deb4732fea6dea3d9125bafac42321930d4abee3e859"
+  },
+  {
+    "desktop_sha256": "bad46969dcbcc1a4e25427194c903e84fe28abbd042ddf6407cc76d95cd98656",
+    "host_sha256": "b97184b4081819fad422393e68b439f5833a174418626341b9d1ecd7218c96cf"
+  },
+  {
+    "desktop_sha256": "7cd48ba0b2d75997bf0da86e0eb5b0336e0f63ea14408519c4f3839ace32fd3c",
+    "host_sha256": "9f739540c90b5cb121343b8c9c6e6d130943f293a412cc404e5dcf5aabc69498"
+  },
+  {
+    "desktop_sha256": "2fdc84d050f2635ef9499672bd7aa57896c46b527c34c4154a330df149fdd789",
+    "host_sha256": "afb08db0dd3784da0715f9612abfafbfcc3fe6c3f43e3f693e192b9cd07aef0d"
+  },
+  {
+    "desktop_sha256": "30e17869904b63a7f3c9a6f7bf1d287ecc1f570cb887d81c58b4222a41a842c6",
+    "host_sha256": "5fd76ac900c8141cfab941f9166f5c85c831a0d12ec84c47f8dfe5919b26158e"
+  }
+]

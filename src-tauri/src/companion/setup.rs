@@ -8,16 +8,22 @@ pub const KEY: &str = r"Software\Google\Chrome\NativeMessagingHosts\com.clipclip
 pub const MANIFEST: &str = "com.clipclipgo.companion.json";
 pub const CONFIG: &str = "host-config.json";
 pub const HOST_EXE: &str = "clipclipgo-native-host.exe";
+pub fn bundled_host(desktop: &Path, development: bool) -> Result<PathBuf> {
+    Ok(desktop.parent().ok_or("Cannot locate the native host.")?
+        .join(if development { "" } else { "runtime" }).join(HOST_EXE))
+}
 pub fn same_path(a: &Path, b: &Path) -> bool {
-    let normalize = |p: &Path| {
-        p.canonicalize()
-            .unwrap_or_else(|_| p.to_owned())
-            .to_string_lossy()
-            .trim_start_matches(r"\\?\")
-            .replace('/', "\\")
-            .to_lowercase()
-    };
-    normalize(a) == normalize(b)
+    path_identity(a) == path_identity(b)
+}
+pub fn path_identity(path: &Path) -> String {
+    let path = windows::readable_path(path);
+    path.canonicalize().or_else(|_| std::path::absolute(&path)).unwrap_or(path)
+        .to_string_lossy().trim_start_matches(r"\\?\").replace('/', "\\")
+        .trim_end_matches('\\').to_lowercase()
+}
+pub fn lexical_path_identity(path: &Path) -> String {
+    std::path::absolute(windows::readable_path(path)).unwrap_or_else(|_| path.to_owned())
+        .to_string_lossy().replace('/', "\\").trim_end_matches('\\').to_lowercase()
 }
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -113,6 +119,16 @@ fn regular(path: &Path) -> Result<()> {
     Ok(())
 }
 pub fn config(root: &Path) -> Result<HostConfig> {
+    let c = metadata(root)?;
+    windows::executable(&c.desktop_path, "clip-clip-go.exe")?;
+    if digest(&windows::executable(&root.join(HOST_EXE), HOST_EXE)?)? != c.host_sha256 {
+        return Err("Native host is damaged. Repair setup.".into());
+    }
+    Ok(c)
+}
+// Ownership metadata can be inspected without opening/executing the old app.
+// Callers must additionally validate the manifest, location and host evidence.
+pub fn metadata(root: &Path) -> Result<HostConfig> {
     regular(&root.join(CONFIG))?;
     let c: HostConfig = serde_json::from_slice(
         &std::fs::read(root.join(CONFIG)).map_err(|_| "Cannot read bridge setup.")?,
@@ -121,9 +137,10 @@ pub fn config(root: &Path) -> Result<HostConfig> {
     if c.owner != HOST || c.version != 1 || !extension_id(&c.extension_id) {
         return Err("Bridge ownership or extension identity is invalid.".into());
     }
-    windows::executable(&c.desktop_path, "clip-clip-go.exe")?;
-    if digest(&windows::executable(&root.join(HOST_EXE), HOST_EXE)?)? != c.host_sha256 {
-        return Err("Native host is damaged. Repair setup.".into());
+    if !c.desktop_path.is_absolute()
+        || !c.desktop_path.file_name().is_some_and(|n| n.to_string_lossy().eq_ignore_ascii_case("clip-clip-go.exe"))
+        || c.host_sha256.len() != 64 || !c.host_sha256.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err("Bridge ownership mismatch: desktopPath/hostSha256 schema.".into());
     }
     Ok(c)
 }
@@ -136,7 +153,7 @@ pub fn validate_manifest(root: &Path, c: &HostConfig) -> Result<()> {
     if m.name != HOST
         || m.kind != "stdio"
         || m.description.len() > 256
-        || !same_path(&m.path, &root.join(HOST_EXE))
+        || lexical_path_identity(&m.path) != lexical_path_identity(&root.join(HOST_EXE))
         || m.allowed_origins != [format!("chrome-extension://{}/", c.extension_id)]
     {
         return Err("Native-host manifest identity or paths do not match this setup.".into());
@@ -161,11 +178,31 @@ impl Registry for ChromeRegistry {
     }
 }
 fn ownership(root: &Path, desktop: &Path, registry: &impl Registry) -> Result<()> {
+    directory_owner(root, desktop, registry, false, &[]).map(|_| ())
+}
+#[derive(Clone, Deserialize)]
+struct PreviousRelease {
+    desktop_sha256: String,
+    host_sha256: String,
+}
+// Exact verified release pairs, not filenames or user-writable owner markers.
+// New releases retain this list and add the preceding inspected payload pair.
+fn previous_releases() -> Vec<PreviousRelease> {
+    serde_json::from_str(include_str!("trusted-releases.json"))
+        .expect("Invalid previous bridge release hashes")
+}
+fn directory_owner(
+    root: &Path,
+    desktop: &Path,
+    registry: &impl Registry,
+    repair: bool,
+    previous: &[PreviousRelease],
+) -> Result<Option<HostConfig>> {
     windows::no_reparse(root)?;
     let manifest = root.join(MANIFEST);
     if let Some(current) = registry.get()? {
         if !same_path(Path::new(&current), &manifest) {
-            return Err("Another registration owns this Chrome native-host name. It will not be overwritten.".into());
+            return Err("Bridge ownership mismatch: registryTarget. Another installation is registered. In that installation, disconnect the companion and use Remove Desktop Bridge before setting up this one; no registration was replaced.".into());
         }
     }
     if root.exists() {
@@ -178,14 +215,36 @@ fn ownership(root: &Path, desktop: &Path, registry: &impl Registry) -> Result<()
                 &std::fs::read(root.join(CONFIG)).map_err(|_| "Cannot read bridge ownership.")?,
             )
             .map_err(|_| "Bridge directory is not ClipClipGO-owned.")?;
-            if c.owner != HOST || c.version != 1 || !same_path(&c.desktop_path, desktop) {
-                return Err("Bridge directory belongs to another application installation.".into());
+            let mismatch = if c.owner != HOST { Some("owner") }
+                else if c.version != 1 { Some("version") }
+                else if !extension_id(&c.extension_id) { Some("extensionId") } else { None };
+            if let Some(field) = mismatch {
+                return Err(format!("Bridge ownership mismatch: {field}. Ownership cannot be established; existing files were preserved. Use the owning application's removal workflow."));
+            }
+            if !same_path(&c.desktop_path, desktop) {
+                if !repair {
+                    return Err("Bridge directory belongs to another application installation.".into());
+                }
+                // A valid manifest, host digest and a known app/host binary pair
+                // are all required before transferring a previous installation.
+                // If the old desktop is missing, v1 has no trusted app digest:
+                // do not guess based on its former path or the directory name.
+                let old = config(root).map_err(|_| "Bridge ownership mismatch: desktopPath/hostSha256. The previous desktop or host cannot be verified. Restore the previous installation at its original location and use its Remove Desktop Bridge action, then retry setup; existing files were preserved.")?;
+                validate_manifest(root, &old)?;
+                let desktop_sha = digest(&old.desktop_path)?;
+                let known = previous.iter().any(|p| p.desktop_sha256 == desktop_sha
+                    && p.host_sha256 == old.host_sha256);
+                if !known {
+                    return Err("Bridge ownership mismatch: desktopPath/releaseIdentity. This previous build is not a verified ClipClipGO release. Disconnect the companion and use Remove Desktop Bridge in the owning previous/development app, then retry setup. Existing files were preserved.".into());
+                }
             }
             for item in std::fs::read_dir(root).map_err(|_| "Cannot inspect bridge files.")? {
                 let item = item.map_err(|_| "Cannot inspect bridge files.")?;
+                windows::no_reparse(&item.path())?;
                 if ![CONFIG, MANIFEST, HOST_EXE]
                     .iter()
                     .any(|n| item.file_name() == *n)
+                    || !item.file_type().map_err(|_| "Cannot inspect bridge file type.")?.is_file()
                 {
                     return Err(
                         "Unexpected file in the bridge directory; setup will not replace it."
@@ -193,9 +252,10 @@ fn ownership(root: &Path, desktop: &Path, registry: &impl Registry) -> Result<()
                     );
                 }
             }
+            return Ok(Some(c));
         }
     }
-    Ok(())
+    Ok(None)
 }
 fn write_owned(path: &Path, data: &[u8]) -> Result<()> {
     windows::no_reparse(path)?;
@@ -217,29 +277,46 @@ pub fn register(
     id: &str,
     registry: &impl Registry,
 ) -> Result<()> {
+    register_verified(root, desktop, host, id, registry, &previous_releases())
+}
+fn register_verified(
+    root: &Path,
+    desktop: &Path,
+    host: &Path,
+    id: &str,
+    registry: &impl Registry,
+    previous: &[PreviousRelease],
+) -> Result<()> {
     if !root.is_absolute() || !extension_id(id) {
         return Err("Use an absolute setup directory and the actual Chrome extension ID.".into());
     }
     let desktop = windows::executable(desktop, "clip-clip-go.exe")?;
     let host = windows::executable(host, HOST_EXE)?;
-    ownership(root, &desktop, registry)?;
+    let mut trusted = previous.to_vec();
+    trusted.push(PreviousRelease { desktop_sha256: digest(&desktop)?, host_sha256: digest(&host)? });
+    let old = directory_owner(root, &desktop, registry, true, &trusted)?;
+    if old.as_ref().is_some_and(|c| !same_path(&c.desktop_path, &desktop) && c.extension_id != id) {
+        return Err("Bridge repair preserves the existing extension ID. Enter the ID already configured for this bridge, or first remove it using the owning previous app before deliberately changing IDs.".into());
+    }
     std::fs::create_dir_all(root).map_err(|_| "Cannot create app-owned bridge directory.")?;
     let sha = digest(&host)?;
     let target = root.join(HOST_EXE);
+    let c = HostConfig {
+        owner: HOST.into(),
+        version: 1,
+        extension_id: id.into(),
+        desktop_path: desktop,
+        host_sha256: sha.clone(),
+    };
+    // Record the verified transfer before replacing the host. A failed/locked
+    // host update can then be retried by this installation without losing proof.
+    write_owned(&root.join(CONFIG), &serde_json::to_vec_pretty(&c).unwrap())?;
     if !target.exists() || digest(&target)? != sha {
         write_owned(
             &target,
             &std::fs::read(&host).map_err(|_| "Cannot stage native host.")?,
         )?;
     }
-    let c = HostConfig {
-        owner: HOST.into(),
-        version: 1,
-        extension_id: id.into(),
-        desktop_path: desktop,
-        host_sha256: sha,
-    };
-    write_owned(&root.join(CONFIG), &serde_json::to_vec_pretty(&c).unwrap())?;
     let manifest = serde_json::json!({"name":HOST,"description":"ClipClipGO browser companion","path":target,"type":"stdio","allowed_origins":[format!("chrome-extension://{id}/")]});
     write_owned(
         &root.join(MANIFEST),
@@ -439,6 +516,75 @@ mod tests {
         assert!(d.published().is_ok());
         d.chrome.extension_id = Some("pppppppppppppppppppppppppppppppp".into());
         assert!(d.published().is_err());
+    }
+    #[test]
+    fn verified_upgrade_relocation_preserves_id_and_repair_is_repeatable() {
+        let parent = Path::new(env!("CARGO_MANIFEST_DIR")).join("target/companion-tests");
+        std::fs::create_dir_all(&parent).unwrap();
+        let d = tempfile::tempdir_in(parent).unwrap();
+        let old_dir = d.path().join("Previous App");
+        let new_dir = d.path().join("Installed App");
+        for p in [&old_dir, &new_dir] { std::fs::create_dir_all(p.join("runtime")).unwrap(); }
+        let old = old_dir.join("clip-clip-go.exe");
+        let new = new_dir.join("clip-clip-go.exe");
+        let old_host = bundled_host(&old, false).unwrap();
+        let new_host = bundled_host(&new, false).unwrap();
+        std::fs::write(&old, b"MZ old release").unwrap();
+        std::fs::write(&new, b"MZ new release").unwrap();
+        std::fs::write(&old_host, b"MZ old host").unwrap();
+        std::fs::write(&new_host, b"MZ new host").unwrap();
+        let root = d.path().join("production bridge");
+        let r = Mock::default();
+        let id = "abcdefghijklmnopabcdefghijklmnop";
+        register_verified(&root, &old, &old_host, id, &r, &[]).unwrap();
+        let prior = vec![PreviousRelease {desktop_sha256:digest(&old).unwrap(), host_sha256:digest(&old_host).unwrap()}];
+        // Unknown binaries and removal by the wrong installation stay refused.
+        assert!(register_verified(&root, &new, &new_host, id, &r, &[]).unwrap_err().contains("releaseIdentity"));
+        assert!(remove(&root, &new, &r).is_err());
+        let other_id = "pppppppppppppppppppppppppppppppp";
+        assert!(register_verified(&root, &new, &new_host, other_id, &r, &prior).unwrap_err().contains("preserves the existing extension ID"));
+        // Extra files, foreign owner markers and widened origins cannot be adopted.
+        std::fs::write(root.join("foreign.txt"), b"keep").unwrap();
+        assert!(register_verified(&root, &new, &new_host, id, &r, &prior).is_err());
+        std::fs::remove_file(root.join("foreign.txt")).unwrap();
+        let original = std::fs::read(root.join(CONFIG)).unwrap();
+        let mut foreign: HostConfig = serde_json::from_slice(&original).unwrap();
+        foreign.owner = "another.application".into();
+        std::fs::write(root.join(CONFIG), serde_json::to_vec(&foreign).unwrap()).unwrap();
+        assert!(register_verified(&root, &new, &new_host, id, &r, &prior).unwrap_err().contains("mismatch: owner."));
+        std::fs::write(root.join(CONFIG), &original).unwrap();
+        let manifest = std::fs::read(root.join(MANIFEST)).unwrap();
+        let mut wide: serde_json::Value = serde_json::from_slice(&manifest).unwrap();
+        wide["allowed_origins"] = serde_json::json!([format!("chrome-extension://{id}/"),format!("chrome-extension://{other_id}/")]);
+        std::fs::write(root.join(MANIFEST), serde_json::to_vec(&wide).unwrap()).unwrap();
+        assert!(register_verified(&root, &new, &new_host, id, &r, &prior).is_err());
+        std::fs::write(root.join(MANIFEST), manifest).unwrap();
+        // Missing old v1 desktop has no trustworthy app digest: retain all files.
+        std::fs::rename(&old, old.with_extension("saved")).unwrap();
+        assert!(register_verified(&root, &new, &new_host, id, &r, &prior).unwrap_err().contains("desktopPath/hostSha256"));
+        std::fs::rename(old.with_extension("saved"), &old).unwrap();
+        for _ in 0..2 { register_verified(&root, &new, &new_host, id, &r, &prior).unwrap(); }
+        let c = config(&root).unwrap();
+        assert!(same_path(&c.desktop_path, &new));
+        assert_eq!(c.extension_id, id);
+        assert_eq!(c.host_sha256, digest(&new_host).unwrap());
+        validate_manifest(&root, &c).unwrap();
+        // Separate development directory cannot steal installed registration,
+        // nor can installed setup steal an explicitly active development bridge.
+        let dev = d.path().join("development bridge");
+        assert!(register_verified(&dev, &old, &old_host, id, &r, &prior).unwrap_err().contains("registryTarget"));
+        remove(&root, &new, &r).unwrap();
+        register_verified(&dev, &old, &old_host, id, &r, &prior).unwrap();
+        assert!(register_verified(&root, &new, &new_host, id, &r, &prior).unwrap_err().contains("registryTarget"));
+        assert!(!root.exists());
+        remove(&dev, &old, &r).unwrap();
+        register_verified(&root, &new, &new_host, id, &r, &prior).unwrap();
+        assert!(same_path(&bundled_host(&new, false).unwrap(), &new_host));
+        assert_eq!(bundled_host(&new, true).unwrap(), new_dir.join(HOST_EXE));
+        // Path-scoped IPC still authenticates peers, but no longer collides
+        // merely because a development and installed app share a user/session.
+        assert_ne!(windows::pipe_name(&new).unwrap(), windows::pipe_name(&old).unwrap());
+        assert_eq!(windows::pipe_name(&new).unwrap(), windows::pipe_name(&new.canonicalize().unwrap()).unwrap());
     }
     #[test]
     fn registration_ownership_idempotent_repair_and_removal_use_only_mock_registry() {

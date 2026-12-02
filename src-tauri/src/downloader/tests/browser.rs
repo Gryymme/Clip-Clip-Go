@@ -264,7 +264,7 @@ fn browser_candidate_crosses_real_user_pipe_and_local_transport_then_existing_pi
     let request: Request = shared::read_frame(&mut &wire[..]).unwrap().unwrap();
     let pipe = format!(
         "{}-test-{}",
-        windows::pipe_name().unwrap(),
+        windows::pipe_name(&std::env::current_exe().unwrap()).unwrap(),
         std::process::id()
     );
     let stop = Arc::new(AtomicBool::new(false));

@@ -1,6 +1,5 @@
 import Disclosure from '../components/Disclosure';
 import {QueueNotice} from '../queue/Queue';
-import {finished} from '../queue/scheduler';
 import {displayPath, displayPathText} from '../pathDisplay';
 import type { ConversionController } from './useConversion';
 import { displayDuration, isImageFormat, isTextFormat, jobIsBusy } from './conversion';
@@ -13,11 +12,10 @@ export function EngineSetup({ controller: c, selecting }: { controller: Conversi
   return <Disclosure className="supported-inputs field-help engine-details"><summary>Audio/video engine details</summary><p className="engine-version">{c.engine.ffmpegVersion}</p><p className="engine-version">{c.engine.ffprobeVersion}</p></Disclosure>;
 }
 export function JobStatus({ controller: c }: { controller: ConversionController }) {
-  if (!c.job || !jobIsBusy(c.job)) return c.lastEntry && !finished(c.lastEntry.status) ? <section className="process-status"><QueueNotice entry={c.lastEntry}/></section> : null;
+  if (!c.job || !jobIsBusy(c.job)) return c.lastEntry?.status === 'waiting' ? <section className="process-status"><QueueNotice entry={c.lastEntry}/></section> : null;
   const job = c.job;
   const pageOrStillJob = isImageFormat(job.format) || isTextFormat(job.format) || job.format === 'pdf' || Boolean(job.pagesTotal);
   return <section className="conversion-job workflow-section process-status" aria-labelledby="job-heading">
-    {c.lastEntry && <QueueNotice entry={c.lastEntry}/>}
     <h2 id="job-heading">Conversion status</h2>
     <p className="job-message" data-phase={job.phase} role="status">{displayPathText(job.message)}</p>
     <>

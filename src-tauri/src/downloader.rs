@@ -295,7 +295,7 @@ fn tools_at(directory: &Path, development: bool) -> Result<Tools> {
 fn tools() -> Result<Tools> {
     let exe = std::env::current_exe().map_err(|_| "Cannot locate bundled Downloader engines.")?;
     tools_at(
-        exe.parent().ok_or("Cannot locate application folder.")?,
+        &exe.parent().ok_or("Cannot locate application folder.")?.join("runtime"),
         false,
     )
 }

@@ -8,13 +8,13 @@ import path from 'node:path';
 const ID='abcdefghijklmnopabcdefghijklmnop',HOST='com.clipclipgo.companion';
 await mkdir('.engine-cache',{recursive:true});const root=await mkdtemp(path.join(process.cwd(),'.engine-cache/native-host-test-'));
 after(async()=>{
+ if(process.env.CLIPCLIPGO_KEEP_FIXTURES==='1')return;
  assert.ok(path.resolve(root).startsWith(path.resolve('.engine-cache')+path.sep));
  await rm(root,{recursive:true,force:true});
 });
 const host=path.join(root,'clipclipgo-native-host.exe'),app=path.join(root,'clip-clip-go.exe');
-// Exercise the exact staged sidecar used for distribution, which may be linked separately
-// from Cargo's additional debug binary during the subsequent desktop build.
-await copyFile('src-tauri/binaries/clipclipgo-native-host-x86_64-pc-windows-msvc.exe',host);await writeFile(app,'MZ nonexecuted app-path fixture');
+// Exercise a caller-selected extracted release host, or the staged development host.
+await copyFile(process.env.CLIPCLIPGO_TEST_HOST??'src-tauri/binaries/clipclipgo-native-host-x86_64-pc-windows-msvc.exe',host);await writeFile(app,'MZ nonexecuted app-path fixture');
 await writeFile(path.join(root,'host-config.json'),JSON.stringify({owner:HOST,version:1,extensionId:ID,desktopPath:app,hostSha256:createHash('sha256').update(await readFile(host)).digest('hex')}));
 await writeFile(path.join(root,HOST+'.json'),JSON.stringify({name:HOST,description:'Isolated native-host protocol test',path:host,type:'stdio',allowed_origins:[`chrome-extension://${ID}/`]}));
 function frame(value){const bytes=Buffer.from(JSON.stringify(value)),header=Buffer.alloc(4);header.writeUInt32LE(bytes.length);return Buffer.concat([header,bytes]);}

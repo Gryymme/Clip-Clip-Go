@@ -3,6 +3,9 @@ import assert from 'node:assert/strict';
 import {Scheduler} from '../src/queue/scheduler.ts';
 import {filterHistory,recordFrom} from '../src/history/model.ts';
 import {HistoryStore} from '../src/history/store.ts';
+import {safeTitle,savedTitle} from '../src/history/title.ts';
+import {readFileSync} from 'node:fs';
+import {diagnosticSummary} from '../src/queue/diagnostics.ts';
 const wait=()=>new Promise(r=>setImmediate(r));
 const meta={type:'Converter',title:'Fixture',source:'C:\\private\\tone.wav',destination:'C:\\out.flac',summary:'FLAC'};
 test('only new terminal execution attempts emit once; waiting removal is not History; failures cannot stall queue',async()=>{
@@ -50,4 +53,33 @@ test('disabling recording persists across reloads, preserves saved records and l
  assert.equal(restored.getSnapshot().enabled,false);assert.deepEqual(restored.getSnapshot().records,[existing]);
  await restored.change({action:'enabled',enabled:true});assert.equal(restored.getSnapshot().enabled,true);
  release();await wait();
+});
+
+test('title privacy removes sensitive portions and preserves ordinary human words, punctuation and Unicode',()=>{
+ for(const {input,expected} of JSON.parse(readFileSync(new URL('./fixtures/history-titles.json',import.meta.url)))){
+  assert.equal(safeTitle(input),expected);assert.equal(safeTitle(safeTitle(input)),expected);
+  const record=recordFrom({...meta,id:'q',attemptId:'title-1',startedAt:1,finishedAt:2,status:'completed',title:input});
+  assert.equal(record.title,expected);
+ }
+ assert.equal(Array.from(safeTitle('🦊'.repeat(400))).length,300);
+});
+test('legacy redacted titles recover only sanitized known output filenames and remain searchable',async()=>{
+ const record={...recordFrom({...meta,id:'q',attemptId:'legacy',startedAt:1,finishedAt:2,status:'completed'}),title:'[redacted]',output:'C:\\Fixture outputs\\directory',publishedFiles:[{path:'C:\\Fixture outputs\\directory\\Secret Cookie recipe.webm',size:5,modified:2}]};
+ assert.equal(savedTitle(record),'Secret Cookie recipe.webm');assert.equal(record.title,'[redacted]');
+ assert.equal(savedTitle({...record,publishedFiles:[],output:'C:\\Fixture outputs\\Useful name.mp4'}),'Useful name.mp4');
+ assert.equal(savedTitle({...record,publishedFiles:[],output:null}),'[redacted]');
+ assert.ok(!savedTitle({...record,publishedFiles:[{path:'C:\\out\\Clip token=private.mp4'}]}).includes('private'));
+ const store=new HistoryStore(async()=>({records:[record],enabled:true}));await store.change({action:'load'});
+ assert.equal(store.getSnapshot().records[0].title,'Secret Cookie recipe.webm');
+ assert.equal(filterHistory(store.getSnapshot().records,'cookie','','').length,1);
+});
+test('History keeps a bounded versioned diagnostic summary, never logs, credentials or browser context',()=>{
+ const diagnostic={stage:'downloading',engine:'yt-dlp',exitCode:1,selectedIds:['137','140','https://cdn.test/?token=private','bad id'],detail:'Authorization: Bearer private https://cdn.test/?signature=private'};
+ const record=recordFrom({...meta,id:'q',attemptId:'diag-1',startedAt:1,finishedAt:2,status:'failed',download:{diagnostics:Array.from({length:20},()=>diagnostic),browserSource:{mediaUrl:'https://private.test'}}});
+ assert.equal(record.diagnostics.version,1);assert.equal(record.diagnostics.items.length,12);
+ assert.deepEqual(record.diagnostics.items[0],{stage:'downloading',engine:'yt-dlp',exitCode:1,selectedIds:['137','140']});
+ for(const secret of ['detail','Authorization','private','https','browserSource'])assert.ok(!JSON.stringify(record).includes(secret));
+ assert.equal(diagnosticSummary([{...diagnostic,engine:'https://private.test'}]),undefined);
+ assert.equal(diagnosticSummary([{...diagnostic,stage:'Cookie: private'}]),undefined);
+ assert.equal(diagnosticSummary(undefined),undefined);
 });

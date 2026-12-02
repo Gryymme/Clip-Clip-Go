@@ -1,4 +1,4 @@
-//! Resolve only Tauri sidecars beside the application (never PATH or a user folder).
+//! Resolve only app-owned runtime engines (never PATH or a user folder).
 use crate::{engine_integrity, process::Result};
 use std::path::{Path, PathBuf};
 
@@ -35,8 +35,8 @@ pub fn resolve() -> Result<(PathBuf, PathBuf)> {
 
 fn resolve_beside(executable: &Path) -> Result<(PathBuf, PathBuf)> {
     let directory = executable.parent().ok_or(REPAIR)?;
-    // tauri-build copies target-suffixed sources to unsuffixed names beside the app.
-    pair_at(directory, false)
+    // The packaging resource map stages unsuffixed engine names in runtime/.
+    pair_at(&directory.join("runtime"), false)
 }
 
 #[cfg(test)]
@@ -58,8 +58,9 @@ mod tests {
         assert!(pair_at(dir.path(), false)
             .unwrap_err()
             .contains("Repair or reinstall"));
-        std::fs::write(dir.path().join("ffmpeg.exe"), b"damaged").unwrap();
-        std::fs::write(dir.path().join("ffprobe.exe"), b"damaged").unwrap();
+        std::fs::create_dir(dir.path().join("runtime")).unwrap();
+        std::fs::write(dir.path().join("runtime/ffmpeg.exe"), b"damaged").unwrap();
+        std::fs::write(dir.path().join("runtime/ffprobe.exe"), b"damaged").unwrap();
         assert!(pair_at(dir.path(), false).is_err());
     }
     #[test]
@@ -68,10 +69,11 @@ mod tests {
         std::fs::create_dir_all(&root).unwrap();
         let dir = tempfile::tempdir_in(root).unwrap();
         let (ffmpeg, ffprobe) = test_sidecars().unwrap();
-        std::fs::copy(ffmpeg, dir.path().join("ffmpeg.exe")).unwrap();
-        std::fs::copy(ffprobe, dir.path().join("ffprobe.exe")).unwrap();
+        std::fs::create_dir(dir.path().join("runtime")).unwrap();
+        std::fs::copy(ffmpeg, dir.path().join("runtime/ffmpeg.exe")).unwrap();
+        std::fs::copy(ffprobe, dir.path().join("runtime/ffprobe.exe")).unwrap();
         let pair = resolve_beside(&dir.path().join("clip-clip-go.exe")).unwrap();
-        assert_eq!(pair.0, dir.path().join("ffmpeg.exe"));
-        assert_eq!(pair.1, dir.path().join("ffprobe.exe"));
+        assert_eq!(pair.0, dir.path().join("runtime/ffmpeg.exe"));
+        assert_eq!(pair.1, dir.path().join("runtime/ffprobe.exe"));
     }
 }

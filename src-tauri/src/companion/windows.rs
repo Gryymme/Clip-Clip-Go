@@ -175,13 +175,18 @@ pub fn user_sid() -> Result<String> {
         Ok(s)
     }
 }
-pub fn pipe_name() -> Result<String> {
+pub fn pipe_name(desktop: &Path) -> Result<String> {
+    use sha2::{Digest, Sha256};
+    let identity = desktop.canonicalize().map_err(|_| "Cannot identify desktop IPC endpoint.")?
+        .to_string_lossy().trim_start_matches(r"\\?\").replace('/', "\\").to_lowercase();
+    let scope = Sha256::digest(identity.as_bytes()).iter()
+        .map(|b| format!("{b:02x}")).collect::<String>();
     let mut session = 0;
     unsafe {
         ProcessIdToSessionId(GetCurrentProcessId(), &mut session);
     };
     Ok(format!(
-        r"\\.\pipe\ClipClipGO-companion-v1-{}-{session}",
+        r"\\.\pipe\ClipClipGO-companion-v2-{}-{session}-{scope}",
         user_sid()?
     ))
 }

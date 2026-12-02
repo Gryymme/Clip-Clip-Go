@@ -149,3 +149,47 @@ Use `npm run typecheck`, `npm run build` and focused tests appropriate to the ch
 Local fixtures/SSR tests do not prove public-site compatibility, rendered desktop appearance or native-dialog behavior. Browser permissions/playback, native selection/save dialogs and installed-app behavior require manual testing. Native drag/drop uses Tauri webview events and actual OS paths; detach developer tools when manually checking drop coordinates.
 
 See [Windows build readiness and release blockers](docs/packaging.md#windows-readiness-audit--2026-11-29) for the current audit, dependency findings, installer lifecycle limits and the commands reserved for a later build. Static package/command-permission checks run with `npm test`; `scripts/verify-installer.ps1` now validates all configured sidecars and resource trees by installed path, including repeated notice filenames, when a future MSI is available.
+
+## License and local Windows installer
+
+Original first-party code is MIT licensed under [LICENSE](LICENSE); the name,
+logo and GRYYMME branding are reserved under [BRANDING.md](BRANDING.md).
+Third-party components keep their own licenses. Installer terms are in
+[TERMS.txt](TERMS.txt). Existing third-party rights are not restricted.
+
+Build the unsigned x64 current-user NSIS setup with
+`pwsh -File scripts/build-windows-installer.ps1`. It embeds Microsoft's official
+offline WebView2 installer and the project-local engines/resources. No developer
+tools are required on the destination machine. Building requires the existing
+Windows toolchain and packaging-tool downloads. Never run the setup as part of
+verification; inspect it and test installation manually in a clean environment.
+
+Public redistribution remains blocked until exact FFmpeg and yt-dlp/PyInstaller
+corresponding-source/build materials and the remaining dependency-notice review
+are completed. An installer file is not evidence of license/patent clearance.
+
+### 0.1.1 candidate layout and startup
+
+Supporting engines and the installed host are grouped under `runtime/`; `pdf/`
+and `extension/` retain their resource folders. NSIS's own maintenance uninstaller
+remains at the application root for its standard upgrade lifecycle. Only the
+desktop shortcut gets the gray-square icon; other branding is unchanged.
+The splash stays fully visible for at least two seconds after a conservative
+visible-paint boundary and until shell readiness, followed by the existing
+240 ms fade (immediate after the minimum for reduced motion). Initialization
+continues concurrently. This is a personal portfolio demonstration intended for
+GitHub; that purpose is not an exemption from dependency/source obligations.
+See the new candidate's compliance status before uploading binaries.
+
+App 0.1.4 removes redundant running-job summaries from feature status cards while
+retaining stages, progress, cancellation and errors. Installed-release startup
+automatically repairs eligible recognizable orphaned bridges (or older hosts for
+the same desktop path) in background, preserving the registered ID, exact origin
+and legacy files. Valid current bridges are unchanged. Live other/development,
+foreign or uncertain registrations need explicit setup/diagnostics; no extension
+is installed automatically. Debug builds do not perform this migration. See
+[bridge recovery](docs/browser-companion.md#desktop-bridge-recovery-app-014).
+End users need only setup `.exe`; retain the installed resources. Public source/
+notice obligations remain separate and unresolved as documented above.
+
+Version 1.1.0 uses the #181818 square Windows shell icon while preserving internal marks. History opens collapsed; desktop dialogs are opaque and share guarded backdrop dismissal. The four-step companion guide opens directly from Downloader, with inline Connect and local copy feedback. Page navigation retains one bounded scrollport. Installer terms are the owner-supplied TERMS.txt; the public-distribution hold remains.

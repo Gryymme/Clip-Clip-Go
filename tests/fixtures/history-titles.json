@@ -1,0 +1,16 @@
+[
+ {"input":"Why is this Secret Cookie recipe so good? = A signature dish.webm","expected":"Why is this Secret Cookie recipe so good? = A signature dish.webm"},
+ {"input":"HTTP: a protocol — Data: a story about cookies","expected":"HTTP: a protocol — Data: a story about cookies"},
+ {"input":"Archive ftp://user:password@private.example.test/file final","expected":"Archive [redacted URL] final"},
+ {"input":"王秀英 — Đặng Thị Ngọc Hân — نور الهدى عبد الرحمن.mp4","expected":"王秀英 — Đặng Thị Ngọc Hân — نور الهدى عبد الرحمن.mp4"},
+ {"input":"Interview https://user:password@cdn.example.test/media?signature=private final cut","expected":"Interview [redacted URL] final cut"},
+ {"input":"Recording token=very-private final cut","expected":"Recording [redacted] final cut"},
+ {"input":"Recording X-Amz-Signature=very-private final cut","expected":"Recording [redacted] final cut"},
+ {"input":"Session password = \"two private words\" final.wav","expected":"Session [redacted] final.wav"},
+ {"input":"Interview Authorization: Bearer private-value","expected":"Interview [redacted]"},
+ {"input":"Clip Cookie: session=private\nFinal edit","expected":"Clip [redacted] Final edit"},
+ {"input":"Tutorial Bearer private-value final cut","expected":"Tutorial [redacted] final cut"},
+ {"input":"Clip data:audio/mp3;base64,cHJpdmF0ZQ== final","expected":"Clip [redacted URL] final"},
+ {"input":"Build ghp_examplePrivateCredential final","expected":"Build [redacted] final"},
+ {"input":"J\u0000\u0007","expected":"J"}
+]

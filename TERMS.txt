@@ -1,0 +1,26 @@
+TERMS AND CONDITIONS - ClipClipGO 1.1.0
+
+FIRST-PARTY CODE
+Original code is provided under the MIT License below. Preserve its copyright and permission notices. Attribution to GRYYMME must remain in redistributed copies as required by that license. No existing third-party license is replaced.
+
+BRANDING
+ClipClipGO, its three-chevron logo, and the GRYYMME identity are reserved branding. Commercial exploitation of those assets requires separate permission. This is not a ban on commercial use of independently licensed code/dependencies. Use your own branding for modified distributions unless authorized. Required attribution, accurate provenance, ordinary app use, and lawful nominative references remain allowed. No registered trademark status is claimed.
+
+THIRD-PARTY SOFTWARE
+Bundled components retain their own licenses in notices/. These terms impose no additional restriction on GPL/LGPL or other third-party rights, including modification, reverse engineering where permitted, or source-code entitlements.
+
+DISTRIBUTION STATUS
+This unsigned candidate is intended for a personal portfolio/demo on GitHub. That purpose does not waive any dependency license or other applicable obligation. Public redistribution is NOT cleared: exact FFmpeg and yt-dlp/PyInstaller corresponding-source/build materials remain incomplete. Notices and upstream links alone do not remedy this. See RELEASE-NOTES.md accompanying the installer. Codec/patent rights depend on use and jurisdiction; no patent clearance or legal enforceability is promised.
+
+WARRANTY
+The following MIT disclaimer applies subject to mandatory applicable law. Nothing here excludes liability or consumer rights that cannot lawfully be excluded. Review these terms and third-party obligations before public release.
+
+MIT License
+
+Copyright (c) 2026 GRYYMME
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.

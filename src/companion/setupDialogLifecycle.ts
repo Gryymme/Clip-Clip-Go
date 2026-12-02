@@ -1,6 +1,6 @@
 // One owner for the dialog and its top-layer backdrop. Native close() restores
 // the opener's focus; React unmounts only after both exit animations finish.
-export function setupDialogLifecycle(node: HTMLDialogElement, onClosed: () => void) {
+export function setupDialogLifecycle(node: HTMLDialogElement, onClosed: () => void, canDismiss: () => boolean = () => true) {
   const reduced = matchMedia('(prefers-reduced-motion: reduce)');
   const style = getComputedStyle(node);
   // Production CSS can normalize 140ms to .14s. WAAPI always expects ms;
@@ -29,6 +29,7 @@ export function setupDialogLifecycle(node: HTMLDialogElement, onClosed: () => vo
   function close() {
     if (disposed || phase !== 'open') return;
     phase = 'closing';
+    node.inert = true;
     node.dataset.closing = 'true';
     if (reduced.matches) { finishClose(); return; }
     // Snapshot the current entrance frame before cancelling it. Early/repeated
@@ -46,13 +47,27 @@ export function setupDialogLifecycle(node: HTMLDialogElement, onClosed: () => vo
     else cancelAnimations();
   }
 
+  function dismiss() { if(canDismiss())close(); }
+  let outsidePointer: number | null = null;
+  const outside = (event: PointerEvent) => {
+    const r=node.getBoundingClientRect();
+    return event.target===node&&(event.clientX<r.left||event.clientX>r.right||event.clientY<r.top||event.clientY>r.bottom);
+  };
+  const down=(event:PointerEvent)=>{outsidePointer=event.button===0&&outside(event)?event.pointerId:null;};
+  const up=(event:PointerEvent)=>{const shouldClose=outsidePointer===event.pointerId&&outside(event);outsidePointer=null;if(shouldClose)dismiss();};
+  const cancelPointer=()=>{outsidePointer=null;};
+  const escape=(event:Event)=>{event.preventDefault();dismiss();};
+  node.addEventListener('pointerdown',down,true);node.addEventListener('pointerup',up,true);node.addEventListener('pointercancel',cancelPointer,true);node.addEventListener('cancel',escape);
+  node.inert = false;
   node.showModal();
   if (!reduced.matches) animate([{opacity: 0, transform: 'scale(.985)'}, {opacity: 1, transform: 'none'}], [{opacity: 0}, {opacity: 1}]);
   reduced.addEventListener('change', motionChanged);
   return {
     close,
+    dismiss,
     dispose() {
       disposed = true;
+      node.removeEventListener('pointerdown',down,true);node.removeEventListener('pointerup',up,true);node.removeEventListener('pointercancel',cancelPointer,true);node.removeEventListener('cancel',escape);
       reduced.removeEventListener('change', motionChanged);
       cancelAnimations();
       if (node.open) node.close();

@@ -1,0 +1,1 @@
+Unmodified selectors 0.38.0 is MPL-2.0. Source files retain their copyright headers. The exact registry crate is included in the accompanying Windows Rust dependency sources archive; this archive must be uploaded with this candidate if redistribution is later cleared. No first-party branding condition applies to these source files.

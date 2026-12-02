@@ -20,10 +20,15 @@ function Assert-InstallerPayload($Records, [string]$ProjectRoot) {
         $name = Split-Path $binary -Leaf
         Assert-File ($name + '.exe') $source $pins[$name]
     }
+    Assert-File 'clipclipgo-native-host.exe' (Join-Path $ProjectRoot 'src-tauri/target/release/clipclipgo-native-host.exe')
     foreach ($resource in $config.bundle.resources.PSObject.Properties) {
         $source = [IO.Path]::GetFullPath((Join-Path $ProjectRoot ('src-tauri/' + $resource.Name)))
         if (-not $source.StartsWith($ProjectRoot + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase)) {
             throw 'Resource source must stay within the project.'
+        }
+        if (Test-Path -LiteralPath $source -PathType Leaf) {
+            Assert-File $resource.Value $source
+            continue
         }
         foreach ($file in Get-ChildItem -LiteralPath $source -File -Recurse) {
             $relative = $file.FullName.Substring($source.TrimEnd('\','/').Length).TrimStart('\','/')

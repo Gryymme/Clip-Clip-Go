@@ -84,3 +84,93 @@ Companion **0.5.0** keeps static thumbnails: actual-video posters (including rel
 Header gear opens Settings; Disconnect is at its top. Main Allow/Rescan shares one action, Send scrolls normally, and playback/rescan notes are collapsed under Diagnostics. Settings retains actual-grant review/count/revocation and the additional-origin input; the thumbnail shortcut is removed. Blue textbox focus and destructive red hover apply; dialog motion scales from the center and respects reduced motion. Verification includes real generated JPEG HTTP loading/FFmpeg decoding, mocked canvas capture/taint boundaries, DOM state checks and SSR/CSS fixtures. This does not prove Chrome raster rendering, real-site canvas access or manual interaction; those remain user checks.
 
 Companion 0.5.1 replaces the header status pill with a synchronized Connect/Connecting/Connected button; Connected disconnects. Settings retains Disconnect under its connection heading. Only the popup logo switches between black/blue and white/blue variants; toolbar icons are unchanged. Theme changes animate colors after initial application, respecting reduced motion. The desktop setup dialog now has a stationary header outside its scrolling body; desktop thumbnails use cover cropping. Browser layout/motion and manual interactions remain user checks.
+
+### Desktop bridge recovery (app 0.1.4)
+
+The previous relocation check opened/hashed the old desktop executable, so a
+deleted installation could never pass. Strict removal also rejected a different
+`desktopPath`. Disconnection does not remove registration, and third-party
+uninstallers may leave per-user bridge records. These were implementation
+assumptions; the user's live registry has not been inspected.
+In 0.1.2 the quoted `desktopPath` status occurs after old-desktop/host validation;
+that poll therefore does not itself establish a deleted target. The exact
+"Bridge directory belongs to another application installation" string is emitted
+by strict removal, while Connect uses the separate repair branch. If it appeared
+during Connect, an older running binary or retained UI error is another possibility.
+The bounded diagnostic below distinguishes actual paths/existence without guessing.
+
+Installed releases now inspect bridge state once in background after the secured
+bridge starts. Recognizable orphaned records with a definitely missing desktop,
+or a verified older host directory for the exact same desktop path, are recovered
+automatically. No checkbox or old app is required for these eligible cases. A
+valid current bridge is left unchanged; its registration is completion evidence,
+so subsequent launches perform no repeated repair writes. No prior configuration
+means ordinary first-time setup, with no invented extension ID.
+
+Startup recovery and ordinary setup/removal share a coordination gate. Eligibility
+is rechecked before commit; live other/development, foreign, tampered or uncertain
+state is never taken over automatically. There is at most one automatic attempt
+per launch, no polling retry loop and no success recorded before repair succeeds.
+Failure leaves an actionable guide/diagnostic state and explicit retry available.
+This optional work does not gate the shell, splash or incoming handoff; the existing
+two-second splash minimum and readiness policy are unchanged. Debug builds do not
+run installed-release migration.
+
+For failed automatic repair or an intentional switch from another recognizable
+installation, Settings > Extension Installation Guide retains **Recover / Use this
+installation**, its confirmation checkbox and **Recover bridge with this
+installation**. Recovery preserves the
+validated registered extension ID, stages the current bundled host and exact
+single-origin manifest in a fresh directory, then redirects the recognized Chrome
+registration. Legacy files remain untouched and are never executed. Click Connect
+in the extension popup afterward; only an actual handshake establishes Connected.
+If Chrome now shows a different extension ID (for example after loading a different
+unpacked folder), complete recovery first, then explicitly enter Chrome's current
+ID and use ordinary Connect / Finish setup to re-enroll it with one exact origin.
+
+Release bridge directories are
+`%LOCALAPPDATA%/ClipClipGO/BrowserBridge/installations/<id>`, derived from the
+normalized current desktop path and current bundled-host hash. Debug builds keep
+the project `.browser-companion/chrome` directory. Authenticated current-user/
+session IPC stays scoped to the canonical desktop. Chrome has one registration
+for this host name. Startup, polling and ordinary Connect never take over a live other
+installation. The explicit recovery action can switch a recognizable development
+or other ClipClipGO registration; that app remains installed but loses the browser
+connection. Neither app automatically switches it back. Target existence is
+reported separately from running/connection state.
+
+Recognition checks the closed v1 schema, host identity, valid extension ID,
+restricted local legacy/scoped/project location, path/project bindings, reparse
+safety, manifest path and exact allowed_origins, and the present host's recorded
+digest. Available known released/current host hashes also identify incomplete
+records with missing host/manifest files. Otherwise complete consistent legacy
+records with exactly the expected files can identify the narrow app registration
+without the deleted unsigned desktop. This is structural legacy-state recognition,
+not invented signing verification or authorization to execute an old binary.
+Unknown extra files need independent known-host evidence before redirecting the
+recognizable registration; those files always remain in the old directory.
+
+Foreign/malformed markers, widened origins, inconsistent digests, external/network
+registration paths or insufficient surviving evidence remain blocked. Confirmation
+does not override these checks. Individual staging writes are atomic; registration
+changes last after rechecking its target. Failed registration commits leave the old
+target intact and can be retried. Uninstall removes only the active bridge owned by
+that installation. Version-tagged cleanup prevents an old uninstaller invoking a
+newer app at a reused path from removing its bridge. Uncertain/locked remnants are
+retained for safe future recovery. Downloads, History and shared runtimes are kept.
+
+If blocked, use the **current installed app directory** from shortcut Properties:
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File "C:\PATH TO CURRENT APP\runtime\bridge-diagnostics.ps1" -AppDirectory "C:\PATH TO CURRENT APP"
+```
+
+This bounded read-only report inspects only the specific HKCU native-host key,
+supported bridge records (128 KiB each), file metadata and host hashes. It never
+executes an old host or changes files/registry. It reports sanitized current,
+recorded and registered paths, target existence, normalized equality, owner/schema
+checks, exact manifest/origins, digest consistency and unexpected entry count.
+Review paths before sharing the JSON. Unknown state needs targeted review, not
+restoring a deleted app or indiscriminately removing folders/registry entries.
+Fixtures do not establish the live registry state or browser connection.
+

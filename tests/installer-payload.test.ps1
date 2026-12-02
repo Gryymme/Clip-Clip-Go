@@ -23,9 +23,15 @@ foreach ($binary in $config.bundle.externalBin) {
     $name = (Split-Path $binary -Leaf) + '.exe'
     $records['INSTALL\' + $name] = @{name=$name; directory='INSTALL'; sha256=(FileHash (Join-Path $root ('src-tauri/' + $binary + '-x86_64-pc-windows-msvc.exe')))}
 }
+$records['INSTALL\clipclipgo-native-host.exe'] = @{name='clipclipgo-native-host.exe'; directory='INSTALL'; sha256=(FileHash (Join-Path $root 'src-tauri/target/release/clipclipgo-native-host.exe'))}
 foreach ($resource in $config.bundle.resources.PSObject.Properties) {
     $source = [IO.Path]::GetFullPath((Join-Path $root ('src-tauri/' + $resource.Name)))
     $destination = $resource.Value.TrimEnd('\','/').Replace('/', '\')
+    if (Test-Path -LiteralPath $source -PathType Leaf) {
+        $name = Split-Path $destination -Leaf
+        $records['INSTALL\' + $destination] = @{name=$name; directory=('INSTALL\' + (Split-Path $destination -Parent)); sha256=(FileHash $source)}
+        continue
+    }
     foreach ($file in Get-ChildItem -LiteralPath $source -File -Recurse) {
         $relative = $file.FullName.Substring($source.TrimEnd('\','/').Length).TrimStart('\','/')
         $directory = 'INSTALL\' + $destination

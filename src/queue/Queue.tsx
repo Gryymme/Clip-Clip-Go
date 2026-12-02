@@ -1,13 +1,13 @@
 import {useState} from 'react';
 import {invoke} from '@tauri-apps/api/core';
 import {queue,useQueue} from './session';
-import {finished,type Entry,type Status} from './scheduler';
+import {type Entry,type Status} from './scheduler';
 import {QueueView} from './JobList';
 export {QueueView} from './JobList';
 const labels:Record<Status,string>={waiting:'Waiting',running:'Running',cancelling:'Cancelling',completed:'Completed',failed:'Failed',cancelled:'Cancelled'};
 export function QueueNotice({entry}:{entry:Entry}) {
-  if (finished(entry.status)) return null;
-  return <p className="field-help queue-notice" role="status">{entry.type} · {entry.title} · {labels[entry.status]}. {entry.status === 'waiting' ? 'Added to Queue. You can keep configuring tasks.' : 'See Queue for session results and actions.'}</p>;
+  if (entry.status !== 'waiting') return null;
+  return <p className="field-help queue-notice" role="status">{entry.type} · {entry.title} · {labels[entry.status]}. Added to Queue. You can keep configuring tasks.</p>;
 }
 export default function Queue() {
   const entries = useQueue();
