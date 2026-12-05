@@ -18,11 +18,30 @@ struct Memory {
     dropped: Option<(u32, Instant, Option<PathBuf>)>,
 }
 
-struct UploadImage(RgbaImage);
+struct UploadImage {
+    image: RgbaImage,
+    extracted: Mutex<Option<(Sensitivity, Arc<Original>)>>,
+}
+
+impl UploadImage {
+    fn ink(&self, sensitivity: Sensitivity) -> Result<Arc<Original>> {
+        let mut cache = self.extracted.lock().unwrap();
+        if let Some((_, original)) = cache
+            .as_ref()
+            .filter(|(setting, _)| *setting == sensitivity)
+        {
+            return Ok(original.clone());
+        }
+        let ink = signature::extract(&self.image, sensitivity, &Control::default())?;
+        let original = Arc::new(Original::Image(ink));
+        *cache = Some((sensitivity, original.clone()));
+        Ok(original)
+    }
+}
 
 impl Drop for UploadImage {
     fn drop(&mut self) {
-        signature::wipe(self.0.as_mut());
+        signature::wipe(self.image.as_mut());
     }
 }
 
@@ -94,12 +113,13 @@ impl Assets {
         Ok(())
     }
 
-    fn add(&self, original: Original) -> AssetInfo {
+    fn add(&self, original: Arc<Original>, weight: i8) -> AssetInfo {
         let mut memory = self.memory.lock().unwrap();
         memory.next += 1;
         let id = memory.next;
-        let info = original.info(id);
-        memory.originals.insert(id, Arc::new(original));
+        let mut info = original.info(id);
+        info.initial_weight = weight;
+        memory.originals.insert(id, original);
         info
     }
 
@@ -122,9 +142,15 @@ pub struct ImagePreview {
     issue: Option<String>,
 }
 
-fn process_image(id: u32, image: &RgbaImage, sensitivity: Sensitivity) -> ImagePreview {
-    match signature::extract(image, sensitivity, &Control::default())
-        .and_then(|ink| signature::png(&ink))
+fn process_image(
+    id: u32,
+    image: &UploadImage,
+    sensitivity: Sensitivity,
+    weight: i8,
+) -> ImagePreview {
+    match image
+        .ink(sensitivity)
+        .and_then(|ink| ink.preview(weight, None))
     {
         Ok(preview) => ImagePreview {
             id,
@@ -151,9 +177,13 @@ fn import_image(
     assets: &Assets,
     path: &std::path::Path,
     sensitivity: Sensitivity,
+    weight: i8,
 ) -> Result<UploadAnswer> {
     let image = match signature::decode(path, &Control::default()) {
-        Ok(image) => Arc::new(UploadImage(image)),
+        Ok(image) => Arc::new(UploadImage {
+            image,
+            extracted: Mutex::default(),
+        }),
         Err(signature::InputError::Unsupported) => return Ok(UploadAnswer::Unsupported),
         Err(signature::InputError::Failed(message)) => return Err(message.into()),
     };
@@ -162,7 +192,7 @@ fn import_image(
         memory.next += 1;
         memory.next
     };
-    let preview = process_image(id, &image.0, sensitivity);
+    let preview = process_image(id, &image, sensitivity, weight);
     let mut memory = assets.memory.lock().unwrap();
     if memory.upload.is_some() {
         if let Some(issue) = preview.issue {
@@ -177,6 +207,7 @@ fn import_image(
 pub async fn pick_signature_image(
     window: WebviewWindow,
     sensitivity: Option<Sensitivity>,
+    weight: Option<i8>,
 ) -> Result<Option<UploadAnswer>> {
     check_window(&window, LABEL)?;
     let doc = document(window.app_handle())?;
@@ -202,6 +233,7 @@ pub async fn pick_signature_image(
             &doc.signatures,
             &path,
             sensitivity.unwrap_or(Sensitivity::Standard),
+            weight.unwrap_or_default(),
         )
         .map(Some)
     })
@@ -244,6 +276,7 @@ pub async fn read_dropped_signature_image(
     window: WebviewWindow,
     token: u32,
     sensitivity: Option<Sensitivity>,
+    weight: Option<i8>,
 ) -> Result<UploadAnswer> {
     check_window(&window, LABEL)?;
     let doc = document(window.app_handle())?;
@@ -263,6 +296,7 @@ pub async fn read_dropped_signature_image(
                 &doc.signatures,
                 &path,
                 sensitivity.unwrap_or(Sensitivity::Standard),
+                weight.unwrap_or_default(),
             ),
             None => Ok(UploadAnswer::Unsupported),
         }
@@ -298,8 +332,8 @@ pub async fn use_saved_signature(window: WebviewWindow, key: library::Key) -> Re
     tauri::async_runtime::spawn_blocking(move || {
         let _gate = doc.signatures.start()?;
         doc.signatures.can_add()?;
-        let original = library.load(&key)?;
-        Ok(doc.signatures.add(original))
+        let (original, weight) = library.load(&key)?;
+        Ok(doc.signatures.add(Arc::new(original), weight))
     })
     .await
     .map_err(|_| "Could not use the saved signature.")?
@@ -323,13 +357,19 @@ pub async fn adjust_signature_image(
     window: WebviewWindow,
     id: u32,
     sensitivity: Sensitivity,
+    weight: Option<i8>,
 ) -> Result<ImagePreview> {
     check_window(&window, LABEL)?;
     let doc = document(window.app_handle())?;
     tauri::async_runtime::spawn_blocking(move || {
         let _gate = doc.signatures.start()?;
         let upload = doc.signatures.upload(id)?;
-        Ok(process_image(id, &upload.0, sensitivity))
+        Ok(process_image(
+            id,
+            &upload,
+            sensitivity,
+            weight.unwrap_or_default(),
+        ))
     })
     .await
     .map_err(|_| "Could not adjust the signature image.")?
@@ -343,7 +383,13 @@ pub enum Input {
 }
 
 #[tauri::command]
-pub async fn create_signature_asset(window: WebviewWindow, input: Input) -> Result<AssetInfo> {
+pub async fn create_signature_asset(
+    window: WebviewWindow,
+    input: Input,
+    weight: Option<i8>,
+) -> Result<AssetInfo> {
+    let weight = weight.unwrap_or_default();
+    signature::validate_weight(weight)?;
     check_window(&window, LABEL)?;
     let doc = document(window.app_handle())?;
     let library = saved_library(&window)?;
@@ -351,18 +397,11 @@ pub async fn create_signature_asset(window: WebviewWindow, input: Input) -> Resu
         let _gate = doc.signatures.start()?;
         doc.signatures.can_add()?;
         let original = match input {
-            Input::Draw { strokes } => signature::drawing(strokes)?,
-            Input::Image { id, sensitivity } => {
-                let upload = doc.signatures.upload(id)?;
-                Original::Image(signature::extract(
-                    &upload.0,
-                    sensitivity,
-                    &Control::default(),
-                )?)
-            }
+            Input::Draw { strokes } => Arc::new(signature::drawing(strokes)?),
+            Input::Image { id, sensitivity } => doc.signatures.upload(id)?.ink(sensitivity)?,
         };
-        library.insert(&original)?;
-        let info = doc.signatures.add(original);
+        library.insert(&original, weight)?;
+        let info = doc.signatures.add(original, weight);
         doc.signatures.memory.lock().unwrap().upload.take();
         Ok(info)
     })
@@ -374,7 +413,7 @@ pub async fn create_signature_asset(window: WebviewWindow, input: Input) -> Resu
 pub async fn preview_signature_asset(
     window: WebviewWindow,
     id: u32,
-    weight: u8,
+    weight: i8,
     ink: Option<Color>,
 ) -> Result<String> {
     check_window(&window, LABEL)?;
@@ -434,7 +473,7 @@ mod tests {
         paper.save(&file).unwrap();
         let assets = Assets::default();
         let UploadAnswer::Ready { image } =
-            import_image(&assets, &file, Sensitivity::Faint).unwrap()
+            import_image(&assets, &file, Sensitivity::Faint, -3).unwrap()
         else {
             panic!("expected faint ink");
         };
@@ -445,26 +484,30 @@ mod tests {
             .save(&image_without_ink)
             .unwrap();
         assert!(matches!(
-            import_image(&assets, &image_without_ink, Sensitivity::Faint).unwrap(),
+            import_image(&assets, &image_without_ink, Sensitivity::Faint, -3).unwrap(),
             UploadAnswer::Rejected { .. }
         ));
         let unsupported = dir.path().join("unsupported.png");
         std::fs::write(&unsupported, b"not an image").unwrap();
         assert!(matches!(
-            import_image(&assets, &unsupported, Sensitivity::Faint).unwrap(),
+            import_image(&assets, &unsupported, Sensitivity::Faint, -3).unwrap(),
             UploadAnswer::Unsupported
         ));
+        assert!(import_image(
+            &assets,
+            &dir.path().join("missing.png"),
+            Sensitivity::Faint,
+            -3
+        )
+        .is_err());
         assert!(
-            import_image(&assets, &dir.path().join("missing.png"), Sensitivity::Faint).is_err()
-        );
-        assert!(
-            process_image(id, &assets.upload(id).unwrap().0, Sensitivity::Faint)
+            process_image(id, &assets.upload(id).unwrap(), Sensitivity::Faint, -3)
                 .preview
                 .is_some()
         );
 
         let UploadAnswer::Ready { image } =
-            import_image(&assets, &file, Sensitivity::Faint).unwrap()
+            import_image(&assets, &file, Sensitivity::Faint, -3).unwrap()
         else {
             panic!("expected accepted replacement");
         };

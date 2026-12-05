@@ -12,7 +12,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-pub const MAX_WEIGHT: u8 = 8;
+pub const MAX_WEIGHT: i8 = 8;
 const WEIGHT_STEP: f32 = 0.0005;
 const BASE_RADIUS: f32 = 1.65;
 pub const MAX_SIGNATURES: usize = 8;
@@ -53,7 +53,7 @@ pub struct Placement {
     pub x: f32,
     pub y: f32,
     pub width: f32,
-    pub weight: u8,
+    pub weight: i8,
     #[serde(default)]
     pub ink: Option<Color>,
     // Clockwise degrees in the display-oriented coordinates of the cropped page.
@@ -74,6 +74,7 @@ pub struct AssetInfo {
     pub width: f32,
     pub height: f32,
     pub is_image: bool,
+    pub initial_weight: i8,
 }
 
 impl Original {
@@ -87,6 +88,7 @@ impl Original {
             width,
             height,
             is_image: matches!(self, Self::Image(_)),
+            initial_weight: 0,
         }
     }
 
@@ -133,7 +135,7 @@ impl Original {
         }
     }
 
-    pub fn library_preview(&self) -> Result<String> {
+    pub fn library_preview(&self, weight: i8) -> Result<String> {
         match self {
             Self::Image(image) => {
                 let scale = (224.0 / image.width() as f32)
@@ -142,11 +144,13 @@ impl Original {
                 let w = (image.width() as f32 * scale).round().max(1.0) as u32;
                 let h = (image.height() as f32 * scale).round().max(1.0) as u32;
                 let mut thumbnail = image::imageops::thumbnail(image, w, h);
-                let preview = png(&thumbnail);
+                let mut styled = styled_image(&thumbnail, weight, None, &Control::default())?;
+                let preview = png(&styled);
+                wipe(styled.as_mut());
                 wipe(thumbnail.as_mut());
                 preview
             }
-            Self::Draw { .. } => self.preview(0, None),
+            Self::Draw { .. } => self.preview(weight, None),
         }
     }
 
@@ -157,7 +161,7 @@ impl Original {
         }
     }
 
-    pub fn preview(&self, weight: u8, ink: Option<Color>) -> Result<String> {
+    pub fn preview(&self, weight: i8, ink: Option<Color>) -> Result<String> {
         match self {
             Self::Image(image) => {
                 let mut styled = styled_image(image, weight, ink, &Control::default())?;
@@ -237,15 +241,21 @@ fn allowed_dimensions(width: u32, height: u32) -> bool {
         && u64::from(width) * u64::from(height) <= MAX_PIXELS
 }
 
-fn weight_radius(weight: u8, width: f32) -> Result<f32> {
-    if weight > MAX_WEIGHT {
+pub fn validate_weight(weight: i8) -> Result<()> {
+    if !(-MAX_WEIGHT..=MAX_WEIGHT).contains(&weight) {
         return Err("Invalid signature weight.".into());
     }
-    Ok(f32::from(weight) * WEIGHT_STEP * width)
+    Ok(())
 }
 
-pub fn radius(weight: u8, width: f32) -> Result<f32> {
-    Ok(BASE_RADIUS + weight_radius(weight, width)?)
+pub fn radius(weight: i8, width: f32) -> Result<f32> {
+    validate_weight(weight)?;
+    let step = if weight < 0 {
+        (WEIGHT_STEP * width).min(BASE_RADIUS / (2.0 * f32::from(MAX_WEIGHT)))
+    } else {
+        WEIGHT_STEP * width
+    };
+    Ok(BASE_RADIUS + f32::from(weight) * step)
 }
 
 pub fn drawing(strokes: Vec<Stroke>) -> Result<Original> {
@@ -302,8 +312,8 @@ pub fn validate(placed: &[Placed], info: &DocumentInfo) -> Result<()> {
         }
         let asset = sig.original.info(p.asset_id);
         let height = p.width * asset.height / asset.width;
-        if p.weight > MAX_WEIGHT
-            || (p.ink.is_some() && !asset.is_image)
+        validate_weight(p.weight)?;
+        if (p.ink.is_some() && !asset.is_image)
             || p.width <= 0.0
             || height <= 0.0
             || !(0.0..=page.width).contains(&p.x)
@@ -410,7 +420,7 @@ pub fn decode(path: &Path, control: &Control) -> std::result::Result<RgbaImage, 
     Ok(image.into_rgba8())
 }
 
-#[derive(Clone, Copy, Deserialize)]
+#[derive(Clone, Copy, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum Sensitivity {
     Faint,
@@ -555,11 +565,13 @@ pub fn png(image: &RgbaImage) -> Result<String> {
 
 pub fn styled_image(
     original: &RgbaImage,
-    weight: u8,
+    weight: i8,
     ink: Option<Color>,
     control: &Control,
 ) -> Result<RgbaImage> {
-    let radius = weight_radius(weight, original.width() as f32)?;
+    validate_weight(weight)?;
+    let radius = f32::from(weight.unsigned_abs()) * WEIGHT_STEP * original.width() as f32;
+    let thinner = weight < 0;
     let mut current = original.clone();
     if radius > 0.0 {
         let start = Instant::now();
@@ -578,16 +590,20 @@ pub fn styled_image(
                     let alpha = current.as_raw()[i + 3];
                     let mut best = alpha;
                     let mut donor = i;
-                    if best < 255 {
+                    if (thinner && best > 0) || (!thinner && best < 255) {
                         for ny in y.saturating_sub(1)..=(y + 1).min(height - 1) {
                             let row = ny * width;
                             for nx in x.saturating_sub(1)..=(x + 1).min(width - 1) {
                                 let j = (row + nx) * 4;
                                 let mut candidate = current.as_raw()[j + 3];
                                 if nx != x && ny != y {
-                                    candidate = (u16::from(candidate) * 181 / 255) as u8;
+                                    candidate = if thinner {
+                                        255 - (u16::from(255 - candidate) * 181 / 255) as u8
+                                    } else {
+                                        (u16::from(candidate) * 181 / 255) as u8
+                                    };
                                 }
-                                if candidate > best {
+                                if (thinner && candidate < best) || (!thinner && candidate > best) {
                                     best = candidate;
                                     donor = j;
                                 }
@@ -601,10 +617,21 @@ pub fn styled_image(
                     };
                     let target = &mut next.as_mut()[i..i + 4];
                     target[..3].copy_from_slice(color);
-                    target[3] = alpha + (f32::from(best - alpha) * fraction).round() as u8;
+                    target[3] = (f32::from(alpha)
+                        + f32::from(i16::from(best) - i16::from(alpha)) * fraction)
+                        .round() as u8;
                 }
             }
             std::mem::swap(&mut current, &mut next);
+        }
+    }
+    if thinner {
+        // Keep hairlines visible even when a minimum filter would remove them.
+        let remaining = 1.0 - f32::from(weight.unsigned_abs()) * 0.075;
+        for (pixel, source) in current.pixels_mut().zip(original.pixels()) {
+            if source[3] > 0 {
+                pixel[3] = pixel[3].max((f32::from(source[3]) * remaining).ceil() as u8);
+            }
         }
     }
     if let Some(ink) = ink {

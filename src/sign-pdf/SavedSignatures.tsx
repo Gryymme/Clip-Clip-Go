@@ -97,7 +97,7 @@ export function DeleteSavedSignatureDialog({signature,onClosed}:{
   }
 
   return <AppDialog title="Delete saved signature" pending={pending} onClosed={() => onClosed(removed.current)}>
-    {({close,dismiss}) => <>
+    {({close,dismiss}) => <div className="signature-delete-confirm">
       <p>Delete saved signature {signature.slot} from the library? Placed copies stay in their documents.</p>
       {error && <p className="selection-error" role="alert">{error}</p>}
       <div className="sign-close-actions">
@@ -105,6 +105,6 @@ export function DeleteSavedSignatureDialog({signature,onClosed}:{
         <button type="button" className="button button-secondary button-destructive" disabled={pending}
           onClick={() => void confirm(close)}>{pending ? 'Deleting…' : 'Delete'}</button>
       </div>
-    </>}
+    </div>}
   </AppDialog>;
 }

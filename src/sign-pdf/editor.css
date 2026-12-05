@@ -261,3 +261,152 @@
 @media (prefers-reduced-motion: reduce) {
   .sign-editor * { animation: none; transition: none; }
 }
+
+.pdf-ink-layer {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  z-index: 3;
+  pointer-events: none;
+}
+.pdf-ink-layer[data-drawing="true"] {
+  pointer-events: auto;
+  cursor: var(--drawing-cursor, crosshair);
+  touch-action: none;
+}
+.pdf-ink-layer :is(path, circle) { pointer-events: none; }
+.pdf-draw-controls, .pdf-draw-color, .pdf-brush-picker {
+  display: grid;
+  min-inline-size: 0;
+  gap: var(--space-1);
+  font-size: var(--text-small);
+}
+.pdf-draw-controls { gap: var(--space-2); }
+.pdf-draw-controls input { min-inline-size: 0; max-inline-size: 100%; }
+.pdf-draw-controls input { margin-inline: 0; accent-color: var(--color-accent); }
+.pdf-brush-picker { position: relative; }
+.pdf-brush-trigger, .pdf-brush-options button {
+  display: flex;
+  align-items: center;
+  text-align: start;
+  gap: var(--space-1);
+  min-width: 0;
+  width: 100%;
+  padding: var(--space-1);
+  border: 1px solid var(--color-control-border);
+  border-radius: var(--radius-control);
+  background: var(--color-surface);
+  color: var(--color-text);
+  font: inherit;
+}
+.pdf-brush-trigger .icon { margin-inline-start: auto; flex: none; width: 14px; height: 14px; }
+.pdf-brush-picker img { width: 20px; height: 20px; flex: none; }
+.pdf-brush-options {
+  position: absolute;
+  z-index: 3;
+  inset: calc(100% + 2px) 0 auto;
+  display: grid;
+  gap: 1px;
+  padding: 2px;
+  max-height: min(138px, 43vh);
+  overflow: auto;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-surface);
+  background: var(--color-surface);
+}
+.pdf-brush-options button { border-color: transparent; }
+.pdf-brush-options button[aria-selected="true"] { background: var(--color-accent-surface); }
+.pdf-brush-options button:hover { background: var(--color-hover); }
+.pdf-brightness {
+  appearance: none;
+  inline-size: 100%;
+  block-size: 24px;
+  margin-block: 0;
+  background: transparent;
+}
+.pdf-brightness::-webkit-slider-runnable-track {
+  block-size: 12px;
+  border: 1px solid var(--color-control-border);
+  border-radius: var(--radius-control);
+  background: linear-gradient(to right, #000, var(--brightness-end));
+}
+.pdf-brightness::-webkit-slider-thumb {
+  appearance: none;
+  inline-size: 16px;
+  block-size: 16px;
+  margin-block-start: -3px;
+  border: 2px solid #fff;
+  border-radius: 50%;
+  outline: 1px solid #333;
+  background: var(--brightness-thumb);
+}
+.pdf-brightness:disabled { opacity: .6; }
+.pdf-thickness-sample {
+  width: 100%;
+  height: 64px;
+  overflow: visible;
+  border-radius: var(--radius-control);
+  background: #737373;
+}
+.pdf-draw-controls:has(.pdf-highlighter-colors) .pdf-thickness-sample { background: #fff; }
+.pdf-highlighter-colors {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 2px;
+}
+.pdf-highlighter-colors button {
+  display: grid;
+  min-width: 0;
+  min-height: 26px;
+  place-items: center;
+  padding: 2px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-control);
+  background: transparent;
+  cursor: pointer;
+}
+.pdf-highlighter-colors button:enabled:hover { background: var(--color-hover); }
+.pdf-highlighter-colors button[aria-pressed="true"] { border-color: var(--color-focus); }
+.pdf-highlighter-colors button:disabled { opacity: .65; cursor: default; }
+.pdf-highlighter-colors button:focus-visible { outline-offset: -2px; }
+.pdf-highlighter-colors button span {
+  inline-size: min(100%, 17px);
+  aspect-ratio: 1;
+  border: 1px solid #0005;
+  border-radius: 50%;
+}
+.pdf-text-only { justify-content: space-between; gap: var(--space-1); }
+.pdf-text-only .switch-track { flex: none; }
+.pdf-draw-wheel {
+  position: relative;
+  width: min(76px, 100%);
+  justify-self: center;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: radial-gradient(circle closest-side, #fff, #fff0),
+    conic-gradient(#f00, #ff0, #0f0, #0ff, #00f, #f0f, #f00);
+  cursor: crosshair;
+  touch-action: none;
+}
+.pdf-draw-wheel[aria-disabled="true"] { cursor: default; }
+.pdf-wheel-value {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: #000;
+  pointer-events: none;
+}
+.pdf-wheel-dot {
+  position: absolute;
+  translate: -50% -50%;
+  width: 10px;
+  height: 10px;
+  border: 1px solid #fff;
+  outline: 1px solid #222;
+  border-radius: 50%;
+  pointer-events: none;
+}
+.pdf-draw-history { display: flex; flex-wrap: wrap; gap: var(--space-1); }
+.pdf-draw-controls > .field-help { margin: 0; }

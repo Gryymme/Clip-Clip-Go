@@ -17,7 +17,8 @@ use windows_sys::Win32::{
 };
 
 const CAPACITY: u8 = 24;
-const MAGIC: &[u8; 6] = b"CCGS\x01\0";
+const MAGIC_V1: &[u8; 6] = b"CCGS\x01\0";
+const MAGIC: &[u8; 6] = b"CCGS\x02\0";
 const MAX_RECORD: usize = 5 * 1024 * 1024;
 const BROKEN: &str = "This saved signature could not be opened. Its protected file was kept.";
 const READ: &str = "Could not access saved signatures. Check access to ClipClipGO's app data.";
@@ -77,7 +78,8 @@ impl Library {
         self.0.join(format!("signature-{slot:02}.dpapi"))
     }
 
-    pub fn insert(&self, original: &Original) -> Result<()> {
+    pub fn insert(&self, original: &Original, weight: i8) -> Result<()> {
+        signature::validate_weight(weight)?;
         let _lock = self.locked()?;
         let slot = (1..=CAPACITY).find(|&slot| matches!(
             fs::symlink_metadata(self.slot(slot)), Err(err) if err.kind() == io::ErrorKind::NotFound
@@ -95,6 +97,7 @@ impl Library {
         payload.0.extend_from_slice(MAGIC);
         payload.0.push(slot);
         payload.0.extend_from_slice(token.as_bytes());
+        payload.0.push(weight as u8);
         original.write_record(&mut payload.0)?;
         let encrypted = protect(&payload.0, true)?;
         drop(payload);
@@ -110,10 +113,10 @@ impl Library {
                 Err(err) if err.kind() == io::ErrorKind::NotFound => continue,
                 _ => {}
             }
-            match self.read_slot(slot).and_then(|(key, original)| {
+            match self.read_slot(slot).and_then(|(key, original, weight)| {
                 Ok(Card {
                     key,
-                    preview: original.library_preview()?,
+                    preview: original.library_preview(weight)?,
                 })
             }) {
                 Ok(card) => cards.push(card),
@@ -123,7 +126,7 @@ impl Library {
         Ok(Listing { cards, skipped })
     }
 
-    pub fn load(&self, key: &Key) -> Result<Original> {
+    pub fn load(&self, key: &Key) -> Result<(Original, i8)> {
         let _lock = self.locked()?;
         self.match_key(key)
     }
@@ -135,18 +138,18 @@ impl Library {
             .map_err(|_| "Could not delete the saved signature.".into())
     }
 
-    fn match_key(&self, key: &Key) -> Result<Original> {
+    fn match_key(&self, key: &Key) -> Result<(Original, i8)> {
         if !(1..=CAPACITY).contains(&key.slot) || !valid_token(key.token.as_bytes()) {
             return Err(STALE.into());
         }
-        let (current, original) = self.read_slot(key.slot)?;
+        let (current, original, weight) = self.read_slot(key.slot)?;
         if current.token != key.token {
             return Err(STALE.into());
         }
-        Ok(original)
+        Ok((original, weight))
     }
 
-    fn read_slot(&self, slot: u8) -> Result<(Key, Original)> {
+    fn read_slot(&self, slot: u8) -> Result<(Key, Original, i8)> {
         let file = OpenOptions::new()
             .read(true)
             .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
@@ -167,15 +170,24 @@ impl Library {
             .get(header..header + 32)
             .filter(|token| valid_token(token))
             .ok_or(BROKEN)?;
-        if !plain.0.starts_with(MAGIC) || plain.0[MAGIC.len()] != slot {
+        let legacy = plain.0.starts_with(MAGIC_V1);
+        if (!legacy && !plain.0.starts_with(MAGIC)) || plain.0[MAGIC.len()] != slot {
             return Err(BROKEN.into());
         }
         let key = Key {
             slot,
             token: std::str::from_utf8(token).map_err(|_| BROKEN)?.to_owned(),
         };
-        let original = Original::read_record(&plain.0[header + 32..]).map_err(|_| BROKEN)?;
-        Ok((key, original))
+        let record = &plain.0[header + 32..];
+        let (weight, record) = if legacy {
+            (0, record)
+        } else {
+            let (&weight, data) = record.split_first().ok_or(BROKEN)?;
+            (weight as i8, data)
+        };
+        signature::validate_weight(weight).map_err(|_| BROKEN)?;
+        let original = Original::read_record(record).map_err(|_| BROKEN)?;
+        Ok((key, original, weight))
     }
 }
 

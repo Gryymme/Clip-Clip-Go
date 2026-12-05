@@ -1,16 +1,17 @@
 
 import type {Asset, Placement} from './signatureModel';
+import type {PageStroke} from './drawingModel';
 
 export const CSS_PIXELS_PER_POINT = 96 / 72;
 export const MAX_BOXES = 150;
 export const MAX_TEXT = 1200;
-export const colors = {black:'#000000', blue:'#2C74CF', red:'#C52517', green:'#227B21'} as const;
+export const colors = {black:'#000000', blue:'#2C74CF', red:'#C52517', green:'#227B21', white:'#FFFFFF'} as const;
 export type Color = keyof typeof colors;
 export interface PageSize {width:number; height:number}
 export interface FontMetrics {local:string; ascent:number; descent:number}
 export interface DocumentInfo {
   name:string; pages:PageSize[]; signed:boolean; fonts:FontMetrics[]; boxes:DraftBox[];
-  signatures:Placement[]; signatureAssets:Asset[];
+  signatures:Placement[]; signatureAssets:Asset[]; drawings:PageStroke[];
 }
 export interface TextBox {
   id:number; page:number; x:number; y:number; text:string; color:Color;

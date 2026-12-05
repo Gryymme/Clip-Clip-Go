@@ -2,8 +2,10 @@ use super::*;
 use std::{fs::File, os::windows::fs::OpenOptionsExt};
 
 mod arial;
+pub mod drawing;
 mod overlay;
 pub mod signature;
+mod text_lines;
 
 pub use arial::FontMetrics;
 
@@ -29,6 +31,7 @@ pub(crate) enum Color {
     Blue,
     Red,
     Green,
+    White,
 }
 
 impl Color {
@@ -38,6 +41,7 @@ impl Color {
             Self::Blue => (44, 116, 207),
             Self::Red => (197, 37, 23),
             Self::Green => (34, 123, 33),
+            Self::White => (255, 255, 255),
         };
         PdfColor::new(r, g, b, 255)
     }
@@ -125,12 +129,26 @@ fn render_config(width: i32, height: i32) -> PdfRenderConfig {
         .limit_render_image_cache_size(true)
 }
 
-pub fn render(source: &File, index: u16, requested: u16, control: &Control) -> Result<String> {
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PagePreview {
+    pub url: String,
+    pub text_lines: Vec<text_lines::TextLine>,
+}
+
+pub fn render(
+    source: &File,
+    index: u16,
+    requested: u16,
+    include_text: bool,
+    control: &Control,
+) -> Result<PagePreview> {
     let _serial = SERIAL.lock().unwrap();
     control.check()?;
     let doc = load_file(library()?, source.try_clone().map_err(err)?)?;
     let page = doc.pages().get(i32::from(index)).map_err(err)?;
-    let PageSize { width, height } = size(&page)?;
+    let page_size = size(&page)?;
+    let PageSize { width, height } = page_size;
     let scale = f32::from(requested.clamp(32, 1800)) / width.max(height);
     let image = page
         .render_with_config(&render_config(
@@ -145,10 +163,23 @@ pub fn render(source: &File, index: u16, requested: u16, control: &Control) -> R
     image
         .write_to(&mut png, image::ImageFormat::Png)
         .map_err(err)?;
-    Ok(format!(
-        "data:image/png;base64,{}",
-        BASE64_STANDARD.encode(png.into_inner())
-    ))
+    let text_lines = if include_text {
+        text_lines::detect(
+            &page,
+            page_size,
+            &Geometry::read(&page, page_size)?,
+            control,
+        )?
+    } else {
+        Vec::new()
+    };
+    Ok(PagePreview {
+        url: format!(
+            "data:image/png;base64,{}",
+            BASE64_STANDARD.encode(png.into_inner())
+        ),
+        text_lines,
+    })
 }
 
 #[derive(Clone)]
@@ -307,18 +338,20 @@ pub fn export(
     info: &DocumentInfo,
     boxes: &[TextBox],
     signatures: &[signature::Placed],
+    drawings: &[drawing::PageStroke],
     control: &Control,
     stage: impl Fn(&str),
 ) -> Result<PathBuf> {
     let _serial = SERIAL.lock().unwrap();
     control.check()?;
-    if boxes.is_empty() && signatures.is_empty() {
-        return Err("Add text or a signature before exporting.".into());
+    if boxes.is_empty() && signatures.is_empty() && drawings.is_empty() {
+        return Err("Add text, a signature, or a drawing before exporting.".into());
     }
     signature::validate(signatures, info)?;
+    drawing::validate(drawings, info)?;
     validate_boxes(boxes, info)?;
     let pdf = library()?;
-    let (overlay_data, overlay_pages) = overlay::build(info, boxes, signatures, control)?;
+    let (overlay_data, overlay_pages) = overlay::build(info, boxes, signatures, drawings, control)?;
     let overlay = pdf
         .load_pdf_from_byte_vec(overlay_data, None)
         .map_err(err)?;
@@ -362,7 +395,11 @@ pub fn export(
             .filter(|s| usize::from(s.placement.page) == index)
             .map(|s| s.original.object_count())
             .sum();
-        overlays.push((index, original_count, lines, ink));
+        let strokes = drawings
+            .iter()
+            .filter(|stroke| usize::from(stroke.page) == index)
+            .count();
+        overlays.push((index, original_count, lines, ink + strokes));
     }
 
     stage("Writing edited PDF…");
@@ -417,5 +454,7 @@ pub fn export(
     output.publish()
 }
 
+#[cfg(test)]
+mod highlight_tests;
 #[cfg(test)]
 pub(crate) mod tests;

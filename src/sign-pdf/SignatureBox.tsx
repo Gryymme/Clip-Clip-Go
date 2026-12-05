@@ -1,10 +1,11 @@
 import {useEffect, useRef, useState, type KeyboardEvent, type PointerEvent, type RefObject} from 'react';
 import {invoke} from '@tauri-apps/api/core';
 import Icon from '../components/Icon';
+import SignatureWeight from './SignatureWeight';
 import {useAnchoredToolbar} from './useAnchoredToolbar';
 import {colors, type Color, type PageSize} from './model';
-import {draggedRotation, maxWeight, movementKey, normalizedRotation, positionSignature, resizeSignature,
-  rotationStep, signatureCenter, signatureInkClip, weightStepPercent, type Corner, type Point, type Signature, type SignatureInk} from './signatureModel';
+import {draggedRotation, movementKey, normalizedRotation, positionSignature, resizeSignature,
+  rotationStep, signatureCenter, signatureInkClip, type Corner, type Point, type Signature, type SignatureInk} from './signatureModel';
 
 const cornerLabels = {nw:'top left', ne:'top right', sw:'bottom left', se:'bottom right'} as const;
 const corners = Object.keys(cornerLabels) as Corner[];
@@ -132,7 +133,7 @@ export function SignatureBox({item,page,scale,preview,selected,disabled,select,c
   }
 
   return <div ref={node} id={signatureId(item.id)} className="sign-signature" data-active={selected}
-    role="group" aria-label={'Signature on page ' + (item.page + 1)} tabIndex={0}
+    role="group" aria-label={'Signature on page ' + (item.page + 1)} tabIndex={disabled ? -1 : 0}
     style={{left:item.x * scale, top:item.y * scale, width:item.width * scale, height:item.width * ratio * scale, rotate:item.angle + 'deg'}}
     onFocus={event => { if (event.target === event.currentTarget && !disabled) select(); }}
     onPointerDown={event => { if (event.target === event.currentTarget) start(event); }}
@@ -151,15 +152,24 @@ export function SignatureBox({item,page,scale,preview,selected,disabled,select,c
       onClick={event => { if (event.detail === 0) change({angle:normalizedRotation(item.angle + rotationStep)}); }}>
       <Icon name="rotateRight" />
     </button>)}
+    {selected && <button type="button" className="signature-rotation-handle sign-tool-button"
+      aria-label="Rotate signature" title="Drag to rotate. Use Left or Right for 15° steps." disabled={disabled}
+      onPointerDown={event => start(event,'rotate')}
+      onClick={event => { if (event.detail === 0) change({angle:normalizedRotation(item.angle + rotationStep)}); }}
+      onKeyDown={event => {
+        if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+        event.preventDefault();
+        change({angle:normalizedRotation(item.angle + (event.key === 'ArrowLeft' ? -rotationStep : rotationStep))});
+      }}><Icon name="rotateRight" /></button>}
   </div>;
 }
 
-export function SignatureToolbar({item,scroll,disabled,change,changeInk,rotate,remove}:{
+export function SignatureToolbar({item,scroll,disabled,change,changeInk,remove}:{
   item:Signature; scroll:RefObject<HTMLDivElement|null>; disabled:boolean;
-  change:(weight:number) => void; changeInk:(ink:SignatureInk) => void; rotate:(angle:number) => void; remove:() => void;
+  change:(weight:number) => void; changeInk:(ink:SignatureInk) => void; remove:() => void;
 }) {
   const toolbar = useRef<HTMLDivElement>(null);
-  useAnchoredToolbar(toolbar,scroll,signatureId(item.id),28);
+  useAnchoredToolbar(toolbar,scroll,signatureId(item.id),'.signature-corner, .signature-rotation-handle');
   return <div ref={toolbar} className="sign-text-toolbar signature-toolbar" role="group" aria-label="Signature controls"
     onKeyDown={event => {
       if (event.key === 'Escape') {
@@ -168,25 +178,9 @@ export function SignatureToolbar({item,scroll,disabled,change,changeInk,rotate,r
       }
     }}>
     <div className="sign-toolbar-row">
-      <span>Stroke weight</span>
-      <button type="button" className="sign-tool-button" aria-label="Decrease stroke weight" disabled={disabled || item.weight === 0}
-        onClick={() => change(item.weight - 1)}>−</button>
-      <output aria-label="Stroke weight" title="Extra radius as a percentage of the placed width">{item.weight ? '+' + (item.weight * weightStepPercent).toFixed(2) + '%' : 'Original'}</output>
-      <button type="button" className="sign-tool-button" aria-label="Increase stroke weight" disabled={disabled || item.weight >= maxWeight}
-        onClick={() => change(item.weight + 1)}>+</button>
+      <SignatureWeight weight={item.weight} change={change} disabled={disabled} />
       <button type="button" className="sign-tool-button sign-delete" aria-label="Delete signature" title="Delete signature"
         disabled={disabled} onClick={remove}><Icon name="trash" /></button>
-    </div>
-    <div className="sign-toolbar-panel" role="group" aria-label="Signature rotation">
-      <button type="button" className="sign-tool-button" aria-label="Rotate signature counterclockwise 15 degrees"
-        title="Rotate counterclockwise 15°" disabled={disabled} onClick={() => rotate(normalizedRotation(item.angle - rotationStep))}>
-        <Icon name="rotateLeft" />
-      </button>
-      <output aria-label="Signature angle">{Number(item.angle.toFixed(1)) % 360}°</output>
-      <button type="button" className="sign-tool-button" aria-label="Rotate signature clockwise 15 degrees"
-        title="Rotate clockwise 15°" disabled={disabled} onClick={() => rotate(normalizedRotation(item.angle + rotationStep))}>
-        <Icon name="rotateRight" />
-      </button>
     </div>
     {item.asset.isImage && <div className="sign-toolbar-panel" role="group" aria-label="Signature ink color">
       {(Object.keys(colors) as Color[]).map(ink => <button key={ink} type="button" className="sign-tool-button"

@@ -1,12 +1,12 @@
 use super::*;
 
-fn work() -> tempfile::TempDir {
+pub(super) fn work() -> tempfile::TempDir {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("target/sign-pdf-tests");
     std::fs::create_dir_all(&root).unwrap();
     tempfile::tempdir_in(root).unwrap()
 }
 
-fn write_pdf(path: &Path, objects: &[String], extra_trailer: &str) {
+pub(super) fn write_pdf(path: &Path, objects: &[String], extra_trailer: &str) {
     let mut data = String::from("%PDF-1.7\n");
     let mut offsets = Vec::new();
     for (index, object) in objects.iter().enumerate() {
@@ -77,7 +77,7 @@ pub(crate) fn textbox(page: u16, x: f32, y: f32, text: &str) -> TextBox {
     }
 }
 
-fn bitmap(page: &PdfPage<'_>, factor: f32) -> image::RgbImage {
+pub(super) fn bitmap(page: &PdfPage<'_>, factor: f32) -> image::RgbImage {
     let width = (page.width().value * factor).round() as i32;
     let height = (page.height().value * factor).round() as i32;
     page.render_with_config(&render_config(width, height))
@@ -142,7 +142,7 @@ fn exports_extractable_text_at_expected_raster_positions_on_all_rotations() {
             (440.0, 250.0)
         ]
     );
-    let preview = render(&source, 1, 640, &control).unwrap();
+    let preview = render(&source, 1, 640, true, &control).unwrap().url;
     let png = BASE64_STANDARD
         .decode(preview.strip_prefix("data:image/png;base64,").unwrap())
         .unwrap();
@@ -177,6 +177,7 @@ fn exports_extractable_text_at_expected_raster_positions_on_all_rotations() {
         &destination,
         &info,
         &boxes,
+        &[],
         &[],
         &control,
         |_| {},
@@ -269,6 +270,119 @@ fn exports_extractable_text_at_expected_raster_positions_on_all_rotations() {
 }
 
 #[test]
+fn white_ink_is_preserved_in_signature_previews_and_exported_text_and_signatures() {
+    use base64::{prelude::BASE64_STANDARD, Engine};
+    use signature::{Original, Placed, Placement, Point, Stroke};
+    use std::sync::Arc;
+
+    let dir = work();
+    let input = dir.path().join("dark-page.pdf");
+    let output = dir.path().join("white-ink.pdf");
+    let content = "0.25 0.3 0.35 rg 0 0 320 240 re f";
+    write_pdf(&input, &[
+        "<< /Type /Catalog /Pages 2 0 R >>".into(),
+        "<< /Type /Pages /Count 1 /Kids [3 0 R] >>".into(),
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 320 240] /Resources << >> /Contents 4 0 R >>".into(),
+        format!("<< /Length {} >>\nstream\n{content}\nendstream",content.len()),
+    ], "");
+    let source = open_source(&input).unwrap();
+    let control = Control::default();
+    let info = inspect_source(&source, &control).unwrap();
+    let drawing = Arc::new(
+        signature::drawing(vec![Stroke {
+            color: Color::White,
+            points: vec![Point { x: 10.0, y: 20.0 }, Point { x: 57.0, y: 20.0 }],
+        }])
+        .unwrap(),
+    );
+    let preview = drawing.preview(0, None).unwrap();
+    let svg = BASE64_STANDARD
+        .decode(preview.split_once(',').unwrap().1)
+        .unwrap();
+    assert!(String::from_utf8(svg)
+        .unwrap()
+        .contains(r##"stroke="#ffffff""##));
+
+    let mut synthetic = image::RgbaImage::new(40, 24);
+    for y in 8..16 {
+        for x in 8..32 {
+            synthetic.put_pixel(x, y, image::Rgba([37, 105, 166, 255]));
+        }
+    }
+    let uploaded = Arc::new(Original::Image(synthetic));
+    let preview = uploaded.preview(0, Some(Color::White)).unwrap();
+    let png = BASE64_STANDARD
+        .decode(preview.split_once(',').unwrap().1)
+        .unwrap();
+    let rgba = image::load_from_memory(&png).unwrap().into_rgba8();
+    assert_eq!(rgba[(20, 12)].0, [255, 255, 255, 255]);
+    assert_eq!(rgba[(1, 1)].0[3], 0);
+
+    let draw_height = drawing.info(1).height * 80.0 / drawing.info(1).width;
+    let signatures = [
+        Placed {
+            placement: Placement {
+                asset_id: 1,
+                page: 0,
+                x: 25.0,
+                y: 60.0,
+                width: 80.0,
+                weight: 0,
+                ink: None,
+                angle: 0.0,
+            },
+            original: drawing,
+        },
+        Placed {
+            placement: Placement {
+                asset_id: 2,
+                page: 0,
+                x: 25.0,
+                y: 130.0,
+                width: 80.0,
+                weight: 0,
+                ink: Some(Color::White),
+                angle: 0.0,
+            },
+            original: uploaded,
+        },
+    ];
+    let mut text = textbox(0, 25.0, 24.0, "White ink");
+    text.color = Color::White;
+    export(
+        &source,
+        &input,
+        &output,
+        &info,
+        &[text],
+        &signatures,
+        &[],
+        &control,
+        |_| {},
+    )
+    .unwrap();
+    let _serial = SERIAL.lock().unwrap();
+    let pdfium = library().unwrap();
+    let published = load(pdfium, &output).unwrap();
+    let page = published.pages().get(0).unwrap();
+    assert!(page.text().unwrap().all().contains("White ink"));
+    let pixels = bitmap(&page, 2.0);
+    assert!(pixels
+        .enumerate_pixels()
+        .any(|(x, y, p)| (50..190).contains(&x) && (48..90).contains(&y) && p.0 == [255; 3]));
+    assert_eq!(
+        pixels[(130, (120.0 + draw_height).round() as u32)].0,
+        [255; 3]
+    );
+    assert_eq!(pixels[(130, 308)].0, [255; 3]);
+    assert_eq!(
+        pixels[(54, 264)],
+        pixels[(30, 264)],
+        "transparent image corner"
+    );
+}
+
+#[test]
 fn exports_drawn_and_uploaded_signatures_at_expected_positions_with_transparency() {
     use signature::{Original, Placed, Placement};
     use std::sync::Arc;
@@ -333,6 +447,7 @@ fn exports_drawn_and_uploaded_signatures_at_expected_positions_with_transparency
         &info,
         &[text],
         &signatures,
+        &[],
         &control,
         |_| {},
     )
@@ -348,6 +463,7 @@ fn exports_drawn_and_uploaded_signatures_at_expected_positions_with_transparency
         &info,
         &[],
         &baseline_signatures,
+        &[],
         &control,
         |_| {},
     )
@@ -361,6 +477,7 @@ fn exports_drawn_and_uploaded_signatures_at_expected_positions_with_transparency
         &info,
         &[],
         &signatures[4..],
+        &[],
         &control,
         |_| {},
     )
@@ -471,7 +588,7 @@ fn exports_center_rotated_vector_and_raster_ink_on_rotated_crops() {
                 x: 25.0,
                 y: 43.0,
                 width: 70.0,
-                weight: 3,
+                weight: -3,
                 ink: Some(Color::Blue),
                 angle,
             },
@@ -484,7 +601,7 @@ fn exports_center_rotated_vector_and_raster_ink_on_rotated_crops() {
                 x: 124.0,
                 y: 33.0,
                 width: 62.0,
-                weight: 4,
+                weight: -4,
                 ink: None,
                 angle,
             },
@@ -508,6 +625,7 @@ fn exports_center_rotated_vector_and_raster_ink_on_rotated_crops() {
         &info,
         &[],
         &placed,
+        &[],
         &control,
         |_| {},
     )
@@ -583,6 +701,131 @@ fn exports_center_rotated_vector_and_raster_ink_on_rotated_crops() {
 }
 
 #[test]
+fn exports_brush_colors_thickness_and_single_stroke_highlight_opacity_on_rotated_pages() {
+    use drawing::{Brush, PageStroke};
+    use signature::Point;
+
+    let dir = work();
+    let input = dir.path().join("source.pdf");
+    let destination = dir.path().join("drawing.pdf");
+    make_source(&input);
+    let original_bytes = std::fs::read(&input).unwrap();
+    let source = open_source(&input).unwrap();
+    let control = Control::default();
+    let info = inspect_source(&source, &control).unwrap();
+    let mut strokes = Vec::new();
+    for page in 0..4 {
+        for (brush, color, thickness, path) in [
+            (
+                Brush::Pen,
+                [26, 145, 72],
+                1.5,
+                &[(25.0, 30.0), (160.0, 30.0)][..],
+            ),
+            (
+                Brush::Marker,
+                [175, 40, 113],
+                6.0,
+                &[(25.0, 56.0), (160.0, 56.0)][..],
+            ),
+            (
+                Brush::Highlighter,
+                [250, 20, 47],
+                12.0,
+                &[(30.0, 95.0), (140.0, 125.0), (30.0, 125.0), (140.0, 95.0)][..],
+            ),
+            (
+                Brush::Pen,
+                [17, 57, 186],
+                4.0,
+                &[(20.0, 150.0), (-8.0, 155.0), (-5.0, 160.0), (20.0, 165.0)][..],
+            ),
+            (
+                Brush::Highlighter,
+                [60, 100, 205],
+                12.0,
+                &[(160.0, 160.0)][..],
+            ),
+        ] {
+            strokes.push(PageStroke {
+                page,
+                brush,
+                color,
+                thickness,
+                points: path.iter().map(|&(x, y)| Point { x, y }).collect(),
+                breaks: Vec::new(),
+            });
+        }
+    }
+    assert!(drawing::validate(&strokes, &info).is_ok());
+    let mut invalid = strokes[0].clone();
+    invalid.thickness = 28.0;
+    assert!(drawing::validate(&[invalid], &info).is_err());
+
+    export(
+        &source,
+        &input,
+        &destination,
+        &info,
+        &[],
+        &[],
+        &strokes,
+        &control,
+        |_| {},
+    )
+    .unwrap();
+    assert_eq!(std::fs::read(&input).unwrap(), original_bytes);
+    let artifacts = Path::new(env!("CARGO_MANIFEST_DIR")).join("target/sign-pdf-tests/verified");
+    std::fs::create_dir_all(&artifacts).unwrap();
+    std::fs::copy(&destination, artifacts.join("drawing.pdf")).unwrap();
+    let _serial = SERIAL.lock().unwrap();
+    let library = library().unwrap();
+    let before = load(library, &input).unwrap();
+    let after = load(library, &destination).unwrap();
+    for index in 0..4 {
+        let source_page = before.pages().get(index).unwrap();
+        let output_page = after.pages().get(index).unwrap();
+        assert_eq!(
+            page_boxes(&source_page).unwrap(),
+            page_boxes(&output_page).unwrap()
+        );
+        let text = output_page
+            .text()
+            .unwrap()
+            .inside_rect(output_page.boundaries().bounding().unwrap().bounds);
+        assert!(text.contains(&format!("Original {index}")));
+        let original = bitmap(&source_page, 2.0);
+        let drawn = bitmap(&output_page, 2.0);
+        let rgb_close = |actual: [u8; 3], expected: [u8; 3]| {
+            actual
+                .into_iter()
+                .zip(expected)
+                .all(|(a, b)| a.abs_diff(b) < 5)
+        };
+        assert!(rgb_close(drawn.get_pixel(120, 60).0, [26, 145, 72]));
+        assert_eq!(drawn.get_pixel(120, 64), original.get_pixel(120, 64));
+        assert!(rgb_close(drawn.get_pixel(120, 116).0, [175, 40, 113]));
+        assert_eq!(drawn.get_pixel(120, 122), original.get_pixel(120, 122));
+        assert!(rgb_close(drawn.get_pixel(38, 300).0, [17, 57, 186]));
+        for (x, y, ink) in [
+            (170, 220, [250, 20, 47]),
+            (115, 205, [250, 20, 47]),
+            (320, 320, [60, 100, 205]),
+        ] {
+            let expected = std::array::from_fn(|c| {
+                (0.68 * f32::from(original.get_pixel(x, y).0[c]) + 0.32 * ink[c] as f32).round()
+                    as u8
+            });
+            let actual = drawn.get_pixel(x, y).0;
+            assert!(
+                rgb_close(actual, expected),
+                "page {index}, ({x},{y}): {actual:?}, expected {expected:?}"
+            );
+        }
+    }
+}
+
+#[test]
 fn failed_or_cancelled_export_leaves_source_and_destination_untouched() {
     let dir = work();
     let input = dir.path().join("source.pdf");
@@ -601,6 +844,7 @@ fn failed_or_cancelled_export_leaves_source_and_destination_untouched() {
             &info,
             &boxes,
             &[],
+            &[],
             &control,
             |_| {}
         )
@@ -615,6 +859,7 @@ fn failed_or_cancelled_export_leaves_source_and_destination_untouched() {
         &info,
         &valid,
         &[],
+        &[],
         &control,
         |_| {}
     )
@@ -626,6 +871,7 @@ fn failed_or_cancelled_export_leaves_source_and_destination_untouched() {
         &edited,
         &info,
         &valid,
+        &[],
         &[],
         &control,
         |stage| {
@@ -643,6 +889,7 @@ fn failed_or_cancelled_export_leaves_source_and_destination_untouched() {
         &cancelled,
         &info,
         &valid,
+        &[],
         &[],
         &control,
         |stage| {

@@ -2,10 +2,12 @@
 import {useEffect, useRef, useState, type RefObject} from 'react';
 import {invoke} from '@tauri-apps/api/core';
 import type {PageSize} from './model';
+import type {TextLine} from './drawingModel';
 
 const PREVIEW_COUNT = 64;
 const PREVIEW_PIXELS = 12_000_000;
-type Preview = {edge:number; url?:string; error?:string};
+type PageImage = {url:string; textLines:TextLine[]};
+type Preview = {edge:number; url?:string; error?:string; textLines?:TextLine[]};
 
 export function usePagePreviews(scroll: RefObject<HTMLDivElement | null>, pages:PageSize[], cssScale:number) {
   const [nearby, setNearby] = useState<number[]>([]);
@@ -55,8 +57,9 @@ export function usePagePreviews(scroll: RefObject<HTMLDivElement | null>, pages:
     if (page === undefined) return;
     const edge = edgeFor(pages[page]);
     setLoading(page);
-    void invoke<string>('render_sign_pdf_page', {page, edge})
-      .then(url => ({edge,url}), error => ({edge,error:typeof error === 'string' ? error : 'Preview unavailable.'}))
+    const textLines = previews[page]?.textLines;
+    void invoke<PageImage>('render_sign_pdf_page', {page, edge, includeText:textLines === undefined})
+      .then(image => ({edge,url:image.url,textLines:textLines ?? image.textLines}), error => ({edge,error:typeof error === 'string' ? error : 'Preview unavailable.'}))
       .then(preview => {
         if (wanted.current.includes(page)) setPreviews(current => ({...current, [page]:preview}));
       })

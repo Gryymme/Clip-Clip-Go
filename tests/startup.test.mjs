@@ -77,6 +77,15 @@ test('launch positioning runs in native setup before the hidden window is shown'
  assert.ok(boot.includes("invoke('plugin:window|show')"));
 });
 
+test('a new Sign PDF window is centered before showing and an open editor is only brought forward',async()=>{
+ const source=await readFile('src-tauri/src/sign_pdf.rs','utf8');
+ const opening=source.slice(source.indexOf('pub async fn open_sign_pdf'),source.indexOf('pub fn sign_pdf_document'));
+ assert.match(opening,/if let Some\(editor\) = app\.get_webview_window\(LABEL\) \{\s*bring_forward\(&editor\);\s*return Ok\(\(\)\);/);
+ assert.ok(opening.indexOf('.visible(false)')<opening.indexOf('center_on_monitor'));
+ assert.ok(opening.indexOf('center_on_monitor')<opening.indexOf('editor.show()'));
+ assert.match(opening,/\.current_monitor\(\)[^]*\.or_else\(\|\| editor\.primary_monitor\(\)/);
+});
+
 test('slow readiness and time before the first paint do not bypass the visible minimum',async()=>{
  const early=fixture();early.advance(5000);early.ready();await early.paint();early.advance(1999);assert.equal(early.runs.length,0);early.advance(1);assert.equal(early.runs.length,2);
  const slow=fixture();await slow.paint();slow.advance(2500);assert.equal(slow.runs.length,0);slow.ready();slow.ready();assert.equal(slow.runs.length,2);

@@ -1,7 +1,7 @@
 import {useLayoutEffect, type RefObject} from 'react';
 import {toolbarPosition} from './model';
 
-export function useAnchoredToolbar(toolbar:RefObject<HTMLDivElement|null>, scroll:RefObject<HTMLDivElement|null>, anchorId:string, clearance = 0) {
+export function useAnchoredToolbar(toolbar:RefObject<HTMLDivElement|null>, scroll:RefObject<HTMLDivElement|null>, anchorId:string, controls?:string) {
   useLayoutEffect(() => {
     const element = toolbar.current;
     const root = scroll.current;
@@ -14,8 +14,16 @@ export function useAnchoredToolbar(toolbar:RefObject<HTMLDivElement|null>, scrol
       const viewport = {left:rect.left, top:rect.top, right:rect.left + root.clientWidth, bottom:rect.top + root.clientHeight};
       element.style.maxWidth = Math.max(0, root.clientWidth - 12) + 'px';
       element.style.maxHeight = Math.max(0, root.clientHeight - 12) + 'px';
-      const {left,top,right,bottom} = anchor.getBoundingClientRect();
-      const next = toolbarPosition({left,top:top - clearance,right,bottom:bottom + clearance}, viewport, element.offsetWidth, element.offsetHeight);
+      const {left,right,top,bottom} = anchor.getBoundingClientRect();
+      const bounds = {left,right,top,bottom};
+      if (controls) {
+        for (const control of anchor.querySelectorAll(controls)) {
+          const rect = control.getBoundingClientRect();
+          bounds.top = Math.min(bounds.top,rect.top);
+          bounds.bottom = Math.max(bounds.bottom,rect.bottom);
+        }
+      }
+      const next = toolbarPosition(bounds, viewport, element.offsetWidth, element.offsetHeight);
       element.style.visibility = next ? 'visible' : 'hidden';
       if (next) {
         element.style.left = next.left + 'px';

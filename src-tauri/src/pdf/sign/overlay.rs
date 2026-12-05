@@ -1,6 +1,6 @@
 //! Build an in-memory PDF with the added text, vector ink, and masked images.
 //! Import each overlay as a Form so original pages remain vector and extractable.
-use super::{arial, signature, Color, DocumentInfo, TextBox, POINTS_PER_CSS_PIXEL};
+use super::{arial, drawing, signature, Color, DocumentInfo, TextBox, POINTS_PER_CSS_PIXEL};
 use crate::process::{Control, Result};
 use image::{ImageEncoder, RgbaImage};
 use std::{collections::BTreeMap, fmt::Write as _, io::Write as _};
@@ -9,6 +9,7 @@ pub(super) fn build(
     info: &DocumentInfo,
     boxes: &[TextBox],
     signatures: &[signature::Placed],
+    drawings: &[drawing::PageStroke],
     control: &Control,
 ) -> Result<(Vec<u8>, Vec<usize>)> {
     let mut codes: [BTreeMap<char, u16>; 4] = Default::default();
@@ -58,7 +59,7 @@ pub(super) fn build(
     }
 
     let mut raster = BTreeMap::new();
-    let mut page_images = BTreeMap::<usize, Vec<(u32, u8, Option<Color>)>>::new();
+    let mut page_images = BTreeMap::<usize, Vec<(u32, i8, Option<Color>)>>::new();
     for sig in signatures {
         let page = usize::from(sig.placement.page);
         let (output, _) = content.entry(page).or_default();
@@ -77,12 +78,20 @@ pub(super) fn build(
         add_ink(output, info, sig)?;
     }
 
+    for stroke in drawings {
+        control.check()?;
+        let (output, _) = content.entry(usize::from(stroke.page)).or_default();
+        add_drawing(output, info, stroke);
+    }
+    let highlighter = drawings
+        .iter()
+        .any(|stroke| stroke.brush == drawing::Brush::Highlighter);
     let page_indices: Vec<_> = content.keys().copied().collect();
     let used_fonts = codes
         .iter()
         .filter(|face_codes| !face_codes.is_empty())
         .count();
-    let first_page = 3 + 6 * used_fonts + 2 * raster.len();
+    let first_page = 3 + 6 * used_fonts + 2 * raster.len() + usize::from(highlighter);
     let kids = (0..page_indices.len())
         .map(|n| format!("{} 0 R", first_page + n * 2))
         .collect::<Vec<_>>()
@@ -106,6 +115,16 @@ pub(super) fn build(
         let pixels = signature::styled_image(image, weight, ink, control)?;
         image_ids.insert((id, weight, ink), add_image(&mut pdf, &pixels)?);
     }
+    let states = if highlighter {
+        let alpha = drawing::HIGHLIGHTER_ALPHA;
+        let id = pdf.offsets.len() + 1;
+        pdf.object(format!(
+            "<< /Type /ExtGState /CA {alpha} /ca {alpha} /BM /Normal >>"
+        ));
+        format!("/ExtGState << /Highlighter {id} 0 R >>")
+    } else {
+        String::new()
+    };
     for (offset, (index, (data, faces))) in content.into_iter().enumerate() {
         let page = info.transforms[index].unrotated_size(info.pages[index]);
         let stream_id = first_page + offset * 2 + 1;
@@ -129,7 +148,7 @@ pub(super) fn build(
             })
             .collect::<Vec<_>>()
             .join(" ");
-        pdf.object(format!("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {:.6} {:.6}] /Resources << /Font << {fonts} >> /XObject << {images} >> >> /Contents {stream_id} 0 R >>", page.width, page.height));
+        pdf.object(format!("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {:.6} {:.6}] /Resources << /Font << {fonts} >> /XObject << {images} >> {states} >> /Contents {stream_id} 0 R >>", page.width, page.height));
         pdf.stream(data.as_bytes(), "");
     }
     Ok((pdf.finish(), page_indices))
@@ -252,7 +271,60 @@ impl OverlayPdf {
     }
 }
 
-fn ink_resource(id: u32, weight: u8, ink: Option<Color>) -> String {
+fn add_drawing(output: &mut String, info: &DocumentInfo, stroke: &drawing::PageStroke) {
+    let page = usize::from(stroke.page);
+    let size = info.pages[page];
+    let geometry = &info.transforms[page];
+    let [r, g, b] = stroke.color.map(|channel| f32::from(channel) / 255.0);
+    let first = stroke.points[0];
+    let (x, y) = geometry.local_text_origin(size, first.x, first.y);
+    let highlighter = stroke.brush == drawing::Brush::Highlighter;
+    let transparency = if highlighter { "/Highlighter gs " } else { "" };
+    write!(output, "q {transparency}").unwrap();
+    if stroke
+        .points
+        .iter()
+        .all(|p| p.x == first.x && p.y == first.y)
+    {
+        write!(output, "{r:.6} {g:.6} {b:.6} rg ").unwrap();
+        if highlighter {
+            let width = stroke.thickness;
+            let half = width / 2.0;
+            writeln!(
+                output,
+                "{:.6} {:.6} {width:.6} {width:.6} re f",
+                x - half,
+                y - half
+            )
+            .unwrap();
+        } else {
+            circle(output, x, y, stroke.thickness / 2.0);
+        }
+    } else {
+        let width = stroke.thickness;
+        let shape = if highlighter { "0 J 2 j" } else { "1 J 1 j" };
+        write!(
+            output,
+            "{r:.6} {g:.6} {b:.6} RG {shape} {width:.6} w {x:.6} {y:.6} m "
+        )
+        .unwrap();
+        let mut breaks = stroke.breaks.iter().copied().map(usize::from).peekable();
+        for (index, point) in stroke.points.iter().enumerate().skip(1) {
+            let (x, y) = geometry.local_text_origin(size, point.x, point.y);
+            let operation = if breaks.peek() == Some(&index) {
+                breaks.next();
+                'm'
+            } else {
+                'l'
+            };
+            write!(output, "{x:.6} {y:.6} {operation} ").unwrap();
+        }
+        output.push_str("S\n");
+    }
+    output.push_str("Q\n");
+}
+
+fn ink_resource(id: u32, weight: i8, ink: Option<Color>) -> String {
     let color = ink.map_or(0, |ink| ink as u8 + 1);
     format!("Ink{id}_{weight}_{color}")
 }

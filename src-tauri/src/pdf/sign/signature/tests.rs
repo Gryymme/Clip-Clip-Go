@@ -191,3 +191,27 @@ fn drawn_signature_keeps_colors_at_each_weight_and_validates_input() {
     }])
     .is_err());
 }
+
+#[test]
+fn thinning_is_reversible_and_keeps_color_and_a_visible_mask() {
+    let control = Control::default();
+    let mut image = RgbaImage::new(200, 80);
+    for x in 20..180 {
+        image.put_pixel(x, 30, Rgba([201, 30, 90, 255]));
+        image.put_pixel(x, 31, Rgba([201, 30, 90, 120]));
+    }
+    let thinner = styled_image(&image, -8, None, &control).unwrap();
+    let subtle = styled_image(&image, -1, None, &control).unwrap();
+    assert!(thinner.get_pixel(50, 30)[3] >= 102);
+    assert!(thinner.get_pixel(50, 30)[3] < subtle.get_pixel(50, 30)[3]);
+    assert!(subtle.get_pixel(50, 30)[3] < 255);
+    assert_eq!(thinner.get_pixel(50, 30).0[..3], [201, 30, 90]);
+    assert_eq!(thinner.get_pixel(50, 29)[3], 0);
+    assert_eq!(styled_image(&image, 0, None, &control).unwrap(), image);
+
+    let original = radius(0, 500.0).unwrap();
+    assert!(radius(-1, 500.0).unwrap() < original);
+    assert!(radius(-8, 500.0).unwrap() < radius(-1, 500.0).unwrap());
+    assert!(radius(-8, 500.0).unwrap() >= original / 2.0);
+    assert!(radius(-9, 500.0).is_err());
+}

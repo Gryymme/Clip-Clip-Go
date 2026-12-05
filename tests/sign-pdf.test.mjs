@@ -16,7 +16,7 @@ test('page placement and movement use document points at every zoom', () => {
   }
   assert.equal(textDefaults.sizePx, 16);
   assert.equal(textDefaults.sizePx / CSS_PIXELS_PER_POINT, 12);
-  assert.deepEqual(colors, {black:'#000000', blue:'#2C74CF', red:'#C52517', green:'#227B21'});
+  assert.deepEqual(colors, {black:'#000000', blue:'#2C74CF', red:'#C52517', green:'#227B21', white:'#FFFFFF'});
 });
 
 test('empty page click deselects before another click can place; other targets cannot place', () => {

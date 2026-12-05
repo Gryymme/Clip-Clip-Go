@@ -24,11 +24,11 @@ fn protected_records_restore_across_processes_and_deletion_leaves_placed_ink() {
     let dir = fixture();
     let library = Library::new(dir.path().to_owned());
     let art = drawn();
-    let preview = art.library_preview().unwrap();
-    library.insert(&art).unwrap();
+    let preview = art.library_preview(-3).unwrap();
+    library.insert(&art, -3).unwrap();
     let mut pixels = RgbaImage::new(30, 32);
     pixels.put_pixel(12, 14, Rgba([27, 104, 183, 165]));
-    library.insert(&Original::Image(pixels)).unwrap();
+    library.insert(&Original::Image(pixels), 4).unwrap();
     let encrypted = fs::read(library.slot(1)).unwrap();
     assert!(!encrypted.starts_with(MAGIC));
     assert!(!encrypted.windows(6).any(|chunk| chunk == b"13.625"));
@@ -46,7 +46,8 @@ fn protected_records_restore_across_processes_and_deletion_leaves_placed_ink() {
     assert!(restored.status.success(), "restart probe failed");
     let cards = library.list().unwrap().cards;
     assert_eq!(cards[0].preview, preview);
-    let placed = library.load(&cards[0].key).unwrap();
+    let (placed, weight) = library.load(&cards[0].key).unwrap();
+    assert_eq!(weight, -3);
     let owner = super::super::Assets::reopen(&[signature::Placed {
         placement: Placement {
             asset_id: 1,
@@ -76,8 +77,8 @@ fn protected_records_restore_across_processes_and_deletion_leaves_placed_ink() {
             angle: 0.0,
         }])
         .unwrap();
-    assert_eq!(reopened[0].original.library_preview().unwrap(), preview);
-    library.insert(&art).unwrap();
+    assert_eq!(reopened[0].original.library_preview(-3).unwrap(), preview);
+    library.insert(&art, 0).unwrap();
     assert!(
         library.remove(&cards[0].key).is_err(),
         "stale card must not delete a replacement"
@@ -93,8 +94,12 @@ fn library_restart_child() {
     let listing = library.list().unwrap();
     assert_eq!(listing.skipped, 0);
     assert_eq!(listing.cards.len(), 2);
-    assert_eq!(listing.cards[0].preview, drawn().library_preview().unwrap());
-    let image = library.load(&listing.cards[1].key).unwrap();
+    assert_eq!(
+        listing.cards[0].preview,
+        drawn().library_preview(-3).unwrap()
+    );
+    let (image, weight) = library.load(&listing.cards[1].key).unwrap();
+    assert_eq!(weight, 4);
     let Original::Image(image) = &image else {
         panic!("signature kind changed");
     };
@@ -102,11 +107,34 @@ fn library_restart_child() {
 }
 
 #[test]
+fn older_protected_records_keep_the_original_default() {
+    let dir = fixture();
+    let library = Library::new(dir.path().to_owned());
+    let mut plain = Secret(Vec::from(MAGIC_V1.as_slice()));
+    plain.0.push(1);
+    plain
+        .0
+        .extend_from_slice(b"0123456789abcdef0123456789abcdef");
+    drawn().write_record(&mut plain.0).unwrap();
+    let encrypted = protect(&plain.0, true).unwrap();
+    fs::write(library.slot(1), &encrypted.0).unwrap();
+    let listing = library.list().unwrap();
+    assert_eq!(listing.cards.len(), 1);
+    let (original, weight) = library.load(&listing.cards[0].key).unwrap();
+    assert_eq!(weight, 0);
+    assert_eq!(
+        original.library_preview(weight).unwrap(),
+        drawn().library_preview(0).unwrap()
+    );
+    assert_eq!(fs::read(library.slot(1)).unwrap(), encrypted.0);
+}
+
+#[test]
 fn corrupt_records_are_retained_and_failed_write_does_not_clobber() {
     let dir = fixture();
     let library = Library::new(dir.path().to_owned());
     let art = drawn();
-    library.insert(&art).unwrap();
+    library.insert(&art, 0).unwrap();
     let slot = library.slot(1);
     let ciphertext = fs::read(&slot).unwrap();
     assert!(write_record(dir.path(), &slot, b"test ciphertext placeholder").is_err());
@@ -115,7 +143,7 @@ fn corrupt_records_are_retained_and_failed_write_does_not_clobber() {
     let listing = library.list().unwrap();
     assert_eq!(listing.skipped, 1);
     assert!(listing.cards.is_empty());
-    library.insert(&art).unwrap();
+    library.insert(&art, 0).unwrap();
     assert_eq!(library.list().unwrap().cards.len(), 1);
     assert_eq!(fs::read(&slot).unwrap(), b"damaged protected record");
     assert!(write_record(&dir.path().join("missing"), &slot, &ciphertext).is_err());
@@ -126,10 +154,10 @@ fn library_respects_capacity_and_a_failed_create_leaves_existing_records() {
     let dir = fixture();
     let library = Library::new(dir.path().to_owned());
     for _ in 0..CAPACITY {
-        library.insert(&drawn()).unwrap();
+        library.insert(&drawn(), 0).unwrap();
     }
     let first = fs::read(library.slot(1)).unwrap();
-    assert!(library.insert(&drawn()).is_err());
+    assert!(library.insert(&drawn(), 0).is_err());
     assert_eq!(fs::read(library.slot(1)).unwrap(), first);
     assert_eq!(library.list().unwrap().cards.len(), usize::from(CAPACITY));
 }

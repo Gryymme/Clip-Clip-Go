@@ -6,6 +6,7 @@ use crate::{
 };
 pub mod signatures;
 
+use crate::pdf::sign::drawing::{self, PageStroke};
 use crate::pdf::sign::signature::{self, AssetInfo, Placed, Placement};
 use serde::Serialize;
 use std::{
@@ -48,6 +49,7 @@ struct Draft {
     source: Arc<Source>,
     boxes: Vec<TextBox>,
     signatures: Vec<Placed>,
+    drawings: Vec<PageStroke>,
 }
 
 #[derive(Default)]
@@ -58,14 +60,22 @@ impl DraftSlot {
         self.0.lock().unwrap().clone()
     }
 
-    fn stage(&self, source: Arc<Source>, boxes: Vec<TextBox>, signatures: Vec<Placed>) {
-        *self.0.lock().unwrap() = (!boxes.is_empty() || !signatures.is_empty()).then(|| {
-            Arc::new(Draft {
-                source,
-                boxes,
-                signatures,
-            })
-        });
+    fn stage(
+        &self,
+        source: Arc<Source>,
+        boxes: Vec<TextBox>,
+        signatures: Vec<Placed>,
+        drawings: Vec<PageStroke>,
+    ) {
+        *self.0.lock().unwrap() =
+            (!boxes.is_empty() || !signatures.is_empty() || !drawings.is_empty()).then(|| {
+                Arc::new(Draft {
+                    source,
+                    boxes,
+                    signatures,
+                    drawings,
+                })
+            });
     }
 
     fn clear(&self) {
@@ -110,6 +120,7 @@ pub struct EditorInfo {
     boxes: Vec<TextBox>,
     signatures: Vec<Placement>,
     signature_assets: Vec<AssetInfo>,
+    drawings: Vec<PageStroke>,
 }
 
 #[derive(Serialize)]
@@ -287,6 +298,7 @@ pub async fn open_sign_pdf(window: WebviewWindow, input_path: String) -> Result<
     let opened = WebviewWindowBuilder::new(&app, LABEL, WebviewUrl::App("sign-pdf.html".into()))
         .title("Sign PDF · ClipClipGO")
         .decorations(true)
+        .visible(false)
         .min_inner_size(540.0, 400.0)
         .inner_size(1100.0, 820.0)
         .on_navigation(|url| {
@@ -300,10 +312,24 @@ pub async fn open_sign_pdf(window: WebviewWindow, input_path: String) -> Result<
                     && url.port() == Some(1420)))
         })
         .build();
-    if let Err(error) = opened {
+    let editor = opened.map_err(|error| {
         state.document.lock().unwrap().take();
-        return Err(format!("Could not create the Sign PDF window: {error}"));
+        format!("Could not create the Sign PDF window: {error}")
+    })?;
+    let monitor = window
+        .current_monitor()
+        .ok()
+        .flatten()
+        .or_else(|| editor.primary_monitor().ok().flatten());
+    if let Some(monitor) = monitor {
+        let _ = crate::startup_position::center_on_monitor(&editor, &monitor, true);
     }
+    if let Err(error) = editor.show() {
+        state.document.lock().unwrap().take();
+        let _ = editor.destroy();
+        return Err(format!("Could not show the Sign PDF window: {error}"));
+    }
+    let _ = editor.set_focus();
     drop(opening);
     announce(&app);
     Ok(())
@@ -318,7 +344,7 @@ pub fn sign_pdf_document(window: WebviewWindow) -> Result<EditorInfo> {
         .drafts
         .current()
         .filter(|draft| Arc::ptr_eq(&draft.source, &doc.source));
-    let (boxes, signatures) = draft.map_or_else(Default::default, |draft| {
+    let (boxes, signatures, drawings) = draft.map_or_else(Default::default, |draft| {
         (
             draft.boxes.clone(),
             draft
@@ -326,6 +352,7 @@ pub fn sign_pdf_document(window: WebviewWindow) -> Result<EditorInfo> {
                 .iter()
                 .map(|signature| signature.placement.clone())
                 .collect(),
+            draft.drawings.clone(),
         )
     });
     doc.ready.store(true, Ordering::SeqCst);
@@ -335,6 +362,7 @@ pub fn sign_pdf_document(window: WebviewWindow) -> Result<EditorInfo> {
         boxes,
         signatures,
         signature_assets: doc.signatures.details(),
+        drawings,
     })
 }
 
@@ -346,7 +374,12 @@ pub fn sign_pdf_font(window: WebviewWindow) -> Result<Vec<sign::FontMetrics>> {
 }
 
 #[tauri::command]
-pub async fn render_sign_pdf_page(window: WebviewWindow, page: u16, edge: u16) -> Result<String> {
+pub async fn render_sign_pdf_page(
+    window: WebviewWindow,
+    page: u16,
+    edge: u16,
+    include_text: bool,
+) -> Result<sign::PagePreview> {
     check_window(&window, LABEL)?;
     let doc = document(window.app_handle())?;
     let core = window.state::<Conversion>().core.clone();
@@ -356,7 +389,7 @@ pub async fn render_sign_pdf_page(window: WebviewWindow, page: u16, edge: u16) -
         }
         let _rendering = ClearFlag(&doc.rendering);
         let lease = core.inspect()?;
-        sign::render(&doc.source.file, page, edge, &lease.control)
+        sign::render(&doc.source.file, page, edge, include_text, &lease.control)
     })
     .await
     .map_err(|_| "Could not render the PDF page.")?
@@ -367,6 +400,7 @@ pub async fn stage_sign_pdf_draft(
     window: WebviewWindow,
     boxes: Vec<TextBox>,
     signatures: Vec<Placement>,
+    drawings: Vec<PageStroke>,
 ) -> Result<()> {
     check_window(&window, LABEL)?;
     let app = window.app_handle().clone();
@@ -377,10 +411,11 @@ pub async fn stage_sign_pdf_draft(
     let _staging = ClearFlag(&doc.staging);
     let source = doc.source.clone();
     let placed = doc.signatures.snapshot(signatures)?;
-    let (boxes, placed) = tauri::async_runtime::spawn_blocking(move || -> Result<_> {
+    let (boxes, placed, drawings) = tauri::async_runtime::spawn_blocking(move || -> Result<_> {
         sign::validate_boxes(&boxes, &source.info)?;
         signature::validate(&placed, &source.info)?;
-        Ok((boxes, placed))
+        drawing::validate(&drawings, &source.info)?;
+        Ok((boxes, placed, drawings))
     })
     .await
     .map_err(|_| "Could not validate the PDF draft.")??;
@@ -392,7 +427,9 @@ pub async fn stage_sign_pdf_draft(
     {
         return Err("The editor closed before the draft could be staged.".into());
     }
-    state.drafts.stage(doc.source.clone(), boxes, placed);
+    state
+        .drafts
+        .stage(doc.source.clone(), boxes, placed, drawings);
     drop(active);
     announce(&app);
     Ok(())
@@ -517,6 +554,7 @@ pub async fn run_sign_pdf_save(window: WebviewWindow, ticket: u32) -> Result<Str
             &draft.source.info,
             &draft.boxes,
             &draft.signatures,
+            &draft.drawings,
             &operation.control,
             |_| {},
         );
@@ -608,7 +646,7 @@ mod tests {
                 x: 15.0,
                 y: 44.0,
                 width: 90.0,
-                weight: 3,
+                weight: -3,
                 ink: Some(sign::Color::Green),
                 angle: 37.0,
             },
@@ -618,8 +656,27 @@ mod tests {
             source.clone(),
             vec![sign::tests::textbox(0, 25.0, 40.0, "Staged text")],
             vec![ink],
+            vec![PageStroke {
+                page: 2,
+                brush: drawing::Brush::Highlighter,
+                color: [220, 170, 53],
+                thickness: 12.0,
+                breaks: vec![2],
+                points: vec![
+                    signature::Point { x: 22.0, y: 64.0 },
+                    signature::Point { x: 83.0, y: 64.0 },
+                    signature::Point { x: 22.0, y: 81.0 },
+                    signature::Point { x: 83.0, y: 81.0 },
+                ],
+            }],
         );
         let saved = state.drafts.current().unwrap();
+        let draft_strokes: Vec<PageStroke> =
+            serde_json::from_value(serde_json::to_value(&saved.drawings).unwrap()).unwrap();
+        assert_eq!(draft_strokes[0].page, 2);
+        assert_eq!(draft_strokes[0].points[1].x, 83.0);
+        assert_eq!(draft_strokes[0].breaks, vec![2]);
+        assert_eq!(draft_strokes[0].color, [220, 170, 53]);
 
         // Reopen reads the native snapshot. An edited scratch copy leaves it untouched on discard.
         let mut editing = saved.boxes.clone();
@@ -638,7 +695,7 @@ mod tests {
         signature_edit[0].placement.ink = None;
         drop(signature_edit);
         drop(assets);
-        assert_eq!(saved.signatures[0].placement.weight, 3);
+        assert_eq!(saved.signatures[0].placement.weight, -3);
         assert_eq!(saved.signatures[0].placement.angle, 37.0);
         assert!(saved.signatures[0].placement.ink == Some(sign::Color::Green));
         assert!(Arc::ptr_eq(&saved, &state.drafts.current().unwrap()));
@@ -652,6 +709,7 @@ mod tests {
             &source.info,
             &saved.boxes,
             &saved.signatures,
+            &saved.drawings,
             &control,
             |_| {}
         )
@@ -666,6 +724,7 @@ mod tests {
             &source.info,
             &saved.boxes,
             &saved.signatures,
+            &saved.drawings,
             &interrupted,
             |stage| {
                 if stage == "Publishing edited PDF…" {
@@ -690,6 +749,7 @@ mod tests {
             source.clone(),
             vec![sign::tests::textbox(1, 35.0, 30.0, "A newer draft")],
             Vec::new(),
+            Vec::new(),
         );
         assert!(sign::export(
             &work.draft.source.file,
@@ -698,6 +758,7 @@ mod tests {
             &work.draft.source.info,
             &work.draft.boxes,
             &work.draft.signatures,
+            &work.draft.drawings,
             &control,
             |_| {}
         )
@@ -708,11 +769,16 @@ mod tests {
         state.drafts.on_published(&newer);
         assert!(state.drafts.current().is_none());
 
+        state.drafts.stage(
+            source.clone(),
+            Vec::new(),
+            saved.signatures.clone(),
+            saved.drawings.clone(),
+        );
+        assert!(state.drafts.current().is_some());
         state
             .drafts
-            .stage(source.clone(), Vec::new(), saved.signatures.clone());
-        assert!(state.drafts.current().is_some());
-        state.drafts.stage(source, Vec::new(), Vec::new());
+            .stage(source, Vec::new(), Vec::new(), Vec::new());
         assert!(state.drafts.current().is_none());
     }
 }
