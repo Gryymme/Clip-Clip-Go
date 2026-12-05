@@ -1,6 +1,7 @@
 import {listen} from '@tauri-apps/api/event';
 import {savedThumbnails} from './thumbnailCache.ts';
 import {invoke,isTauri} from '@tauri-apps/api/core';
+import {afterMainCommit} from '../mainStartup.ts';
 import type {Thumbnail} from '../converter/preview';
 let tail:Promise<unknown>=Promise.resolve();
 const cache=new Map<string,Promise<Thumbnail|null>>();
@@ -12,4 +13,6 @@ export function historyThumbnail(id:string,output:string){
 }
 export function forgetHistoryThumbnails(id?:string){if(id){for(const key of cache.keys())if(key.startsWith(id+'|'))cache.delete(key);}else cache.clear();}
 
-if(isTauri())void listen<string>('history-preview-ready',event=>{forgetHistoryThumbnails(event.payload);window.dispatchEvent(new CustomEvent('history-preview-ready',{detail:event.payload}));}).catch(()=>{});
+if(isTauri())afterMainCommit(() => {
+ void listen<string>('history-preview-ready',event=>{forgetHistoryThumbnails(event.payload);window.dispatchEvent(new CustomEvent('history-preview-ready',{detail:event.payload}));}).catch(()=>{});
+});

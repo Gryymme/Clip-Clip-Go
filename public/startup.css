@@ -9,7 +9,8 @@ html,body { margin:0; height:100%; }
 .startup-brand span { color:#4285f4; }
 .startup-brand small { display:block; margin-top:8px; font-size:10px; font-weight:300; letter-spacing:.16em; }
 #startup-splash button:focus-visible { outline:3px solid #4285f4; outline-offset:2px; }
-html[data-startup=loading] #root,html[data-startup=failed] #root { opacity:0; }
+html:is([data-startup=loading],[data-startup=failed],[data-startup=retrying]) #root { opacity:0; }
 #startup-error { position:absolute; inset:25% 16px auto; margin:auto; max-width:32rem; padding:24px; background:var(--startup-background); text-align:center; line-height:1.6; }
-html[data-startup=failed] .startup-logo { display:none; }
+html:is([data-startup=failed],[data-startup=retrying]) .startup-logo { display:none; }
 #startup-retry { font:400 14px Montserrat,system-ui,sans-serif; color:inherit; background:transparent; border:1px solid currentColor; border-radius:8px; padding:10px 24px; cursor:pointer; }
+#startup-retry:disabled { cursor:wait; opacity:.65; }

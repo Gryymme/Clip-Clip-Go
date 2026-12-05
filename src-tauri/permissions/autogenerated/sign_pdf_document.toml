@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-sign-pdf-document"
+description = "Enables the sign_pdf_document command without any pre-configured scope."
+commands.allow = ["sign_pdf_document"]
+
+[[permission]]
+identifier = "deny-sign-pdf-document"
+description = "Denies the sign_pdf_document command without any pre-configured scope."
+commands.deny = ["sign_pdf_document"]

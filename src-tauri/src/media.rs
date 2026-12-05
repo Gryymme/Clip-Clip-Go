@@ -118,17 +118,21 @@ pub async fn select_pdfs(
 pub async fn select_media_file(
     window: tauri::WebviewWindow,
     extensions: Vec<String>,
+    pdf_only: Option<bool>,
     state: tauri::State<'_, crate::conversion::Runtime>,
 ) -> Result<Option<MediaFile>, SelectionError> {
     let core = state.core.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let extensions: Vec<&str> = extensions.iter().map(String::as_str).collect();
+        let pdf_only = pdf_only.unwrap_or(false);
+        let extensions: Vec<&str> = if pdf_only { vec!["pdf"] } else {
+            extensions.iter().map(String::as_str).collect()
+        };
         let chosen = window
             .dialog()
             .file()
             .set_parent(&window)
-            .set_title("Select a file")
-            .add_filter("Video, audio, images and documents", &extensions)
+            .set_title(if pdf_only { "Upload PDF" } else { "Select a file" })
+            .add_filter(if pdf_only { "PDF" } else { "Video, audio, images and documents" }, &extensions)
             .blocking_pick_file();
         chosen
             .map(|file| {

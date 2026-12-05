@@ -14,6 +14,8 @@ use std::{
     sync::{Mutex, OnceLock},
 };
 
+pub mod sign;
+
 const MAX_PAGES: u16 = 500;
 const MAX_PDF: u64 = 128 * 1024 * 1024;
 const MAX_TEXT: usize = 32 * 1024 * 1024;
@@ -91,16 +93,17 @@ pub fn route(input: &Path, format: OutputFormat) -> bool {
         || (crate::text::input_kind(input).is_some() && format == OutputFormat::Pdf)
 }
 fn load<'a>(pdf: &'a Pdfium, input: &Path) -> Result<PdfDocument<'a>> {
-    if std::fs::metadata(input)
-        .map_err(|_| "The PDF is missing or inaccessible.")?
-        .len()
-        > MAX_PDF
+    load_file(pdf, std::fs::File::open(input).map_err(|_| "The PDF is missing or inaccessible.")?)
+}
+
+fn load_file(pdf: &Pdfium, file: std::fs::File) -> Result<PdfDocument<'_>> {
+    if file.metadata().map_err(err)?.len() > MAX_PDF
     {
         return Err("PDF input exceeds 128 MiB.".into());
     }
     // Reader API is seekable/lazy and handles Unicode Windows paths.
     let doc = pdf
-        .load_pdf_from_reader(std::fs::File::open(input).map_err(err)?, None)
+        .load_pdf_from_reader(file, None)
         .map_err(|e| {
             if format!("{e:?}").contains("Password") {
                 ENCRYPTED.into()

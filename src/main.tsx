@@ -4,9 +4,14 @@ import { createRoot } from 'react-dom/client';
 import App from './App';
 import './styles.css';
 
-window.dispatchEvent(new CustomEvent('clipclipgo:startup-stage',{detail:'application-render'}));
-createRoot(document.getElementById('root')!).render(
-  <StrictMode>
-    <App />
-  </StrictMode>,
-);
+export function mountMain() {
+  window.dispatchEvent(new CustomEvent('clipclipgo:startup-stage',{detail:'application-render'}));
+  const root = createRoot(document.getElementById('root')!);
+  // A queued React commit can outlive the startup deadline.
+  window.addEventListener('clipclipgo:startup-retired', () => queueMicrotask(() => root.unmount()), {once:true});
+  root.render(
+    <StrictMode>
+      <App />
+    </StrictMode>,
+  );
+}

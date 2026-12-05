@@ -9,6 +9,7 @@ import Settings from './components/Settings';
 import {useCompanion} from './companion/useCompanion';
 import Converter from './converter/Converter';
 import MergePdf from './converter/MergePdf';
+import {SignPdfPage, useSignPdfSelection} from './sign-pdf/SignPdfPage';
 import ImagesToPdf from './converter/ImagesToPdf';
 import AppShell from './components/AppShell';
 import { pages, isConversionPage, type PageName } from './navigation';
@@ -22,6 +23,7 @@ export default function App() {
   const [browserSetup,setBrowserSetup]=useState(false);
   const [selection, dispatchSelection] = useReducer(selectionReducer, initialSelection);
   const selectionBusy = useRef(false);
+  const signPdf = useSignPdfSelection();
   // Lives above page destinations: switching pages never resets either workflow.
   const conversion = useConversion(selection, dispatchSelection, activePage === 'Images to PDF');
   const download = useDownloader(Boolean(conversion.engine?.ready));
@@ -35,6 +37,7 @@ export default function App() {
       : activePage === 'Converter' ? <Converter state={selection} dispatch={dispatchSelection} busy={selectionBusy} conversion={conversion} />
       : activePage === 'Images to PDF' ? <ImagesToPdf conversion={conversion} selecting={selection.selecting} />
       : activePage === 'Merge PDF' ? <MergePdf conversion={conversion} selecting={selection.selecting} />
+      : activePage === 'Sign PDF' ? <SignPdfPage selection={signPdf} />
       : activePage === 'Queue' ? <Queue />
       : activePage === 'History' ? <History />
       : activePage === 'Settings' ? <Settings companion={companion} /> : <section className="placeholder" aria-labelledby="placeholder-title"><h2 id="placeholder-title">Not implemented yet</h2><p>{page.description}</p></section>}

@@ -1,5 +1,24 @@
-// Give the initial document its own paint before evaluating application services.
-await new Promise<void>(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve())));
-window.dispatchEvent(new CustomEvent('clipclipgo:startup-stage',{detail:'application-import'}));
-void import('./main').catch(error=>window.dispatchEvent(new CustomEvent('clipclipgo:startup-failed',{detail:{stage:'application-import',error}})));
+
+declare global {
+  interface Window {
+    clipclipgoBootstrap?: {firstPaint: Promise<boolean>; mayMount: () => boolean};
+  }
+}
+
+const bootstrap = window.clipclipgoBootstrap;
+if (bootstrap && await bootstrap.firstPaint && bootstrap.mayMount()) {
+  let stage = 'application-import';
+  window.dispatchEvent(new CustomEvent('clipclipgo:startup-stage',{detail:stage}));
+  try {
+    const {mountMain} = await import('./main');
+    if (bootstrap.mayMount()) {
+      stage = 'application-render';
+      mountMain();
+    }
+  } catch (error) {
+    if (bootstrap.mayMount()) {
+      window.dispatchEvent(new CustomEvent('clipclipgo:startup-failed',{detail:{stage,error}}));
+    }
+  }
+}
 export {};

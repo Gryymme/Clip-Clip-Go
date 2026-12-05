@@ -4,6 +4,9 @@
   const reduced = matchMedia('(prefers-reduced-motion: reduce)');
   let phase = 'loading', animations = [], firstFrame = 0, secondFrame = 0, minimumTimer = 0, visibleAt = null, shellReady = false;
   let stage = 'window-show', failure = null, unhandled = null, windowShown = false;
+  let admitImport;
+  const firstPaint = new Promise(resolve => { admitImport = resolve; });
+  window.clipclipgoBootstrap = Object.freeze({firstPaint, mayMount: () => phase === 'loading'});
   // Read-only, bounded and memory-only. Never retain error messages, URLs or stacks.
   Object.defineProperty(window, 'clipclipgoStartupDiagnostics', {get: () => Object.freeze({phase,stage,windowShown,shellReady,paintObserved:visibleAt !== null,failure,unhandled})});
   function exception(error) {
@@ -16,7 +19,23 @@
   function rejection(event) {unhandled = Object.freeze({stage,...exception(event.reason)});}
   const invoke = (command) => window.__TAURI_INTERNALS__?.invoke(command, {label:'main'});
   const show = () => { try { Promise.resolve(invoke('plugin:window|show')).then(()=>{windowShown=true;paintClock();}).catch(error => fail({detail:{stage:'window-show',error}})); } catch(error) {fail({detail:{stage:'window-show',error}});} };
-  document.getElementById('startup-retry').addEventListener('click', () => location.reload());
+  const retryButton = document.getElementById('startup-retry');
+  retryButton.addEventListener('click', () => {
+    if (phase !== 'failed') return;
+    phase = html.dataset.startup = 'retrying';
+    retryButton.disabled = true;
+    retryButton.textContent = 'Retrying…';
+    try {
+      // A new document isolates the module registry and pending callbacks.
+      location.reload();
+    } catch (error) {
+      phase = html.dataset.startup = 'failed';
+      failure = Object.freeze({stage:'retry-reload',...exception(error)});
+      retryButton.disabled = false;
+      retryButton.textContent = 'Retry';
+      retryButton.focus();
+    }
+  });
   function cleanup() {
     clearTimeout(watchdog); clearTimeout(minimumTimer); document.removeEventListener('visibilitychange', visibility); cancelAnimationFrame(firstFrame); cancelAnimationFrame(secondFrame);
     animations.forEach(animation => animation.cancel()); animations = [];
@@ -35,20 +54,21 @@
     if (focused) document.querySelector('main')?.focus({preventScroll:true});
   }
   function paintClock() {
-    if (phase !== 'loading' || visibleAt !== null || document.hidden) return;
+    if (phase !== 'loading' || !windowShown || visibleAt !== null || document.hidden) return;
     cancelAnimationFrame(firstFrame); cancelAnimationFrame(secondFrame);
     firstFrame = requestAnimationFrame(() => { secondFrame = requestAnimationFrame(() => {
       if (phase !== 'loading' || document.hidden) return;
       visibleAt = performance.now();
+      admitImport(true);
       tryDismiss();
     }); });
   }
   function tryDismiss() {
     if (phase !== 'loading' || !shellReady || visibleAt === null) return;
+    clearTimeout(watchdog);
     const remaining = Math.max(0, 2000 - (performance.now() - visibleAt));
     clearTimeout(minimumTimer);
     if (remaining > 0) { minimumTimer = setTimeout(tryDismiss, remaining); return; }
-    clearTimeout(watchdog);
     phase = html.dataset.startup = 'finishing';
     if (reduced.matches) { finish(); return; }
     const options = {duration:240,easing:'ease-out',fill:'both'};
@@ -65,14 +85,16 @@
     else paintClock();
   }
   function fail(event) {
-    if (phase === 'ready' || phase === 'failed') return;
+    if (phase !== 'loading' && phase !== 'finishing') return;
     const failedStage = ['window-show','initial-document','application-import','application-render'].includes(event?.detail?.stage) ? event.detail.stage : event === 'readiness-deadline' ? 'readiness-deadline' : stage;
     failure = Object.freeze({stage:failedStage,...exception(event?.detail?.error)});
     phase = html.dataset.startup = 'failed'; cleanup();
+    admitImport(false);
+    window.dispatchEvent(new Event('clipclipgo:startup-retired'));
     window.removeEventListener('unhandledrejection', rejection);
     window.removeEventListener('clipclipgo:startup-stage', progress);
     document.getElementById('startup-error').hidden = false;
-    document.getElementById('startup-retry').focus();
+    retryButton.focus();
   }
   function error(event) { if (event instanceof ErrorEvent || event.target instanceof HTMLScriptElement) fail({detail:{stage:stage==='window-show'?'initial-document':stage,error:event.error??{name:'Error',message:event.message}}}); }
   function preference() { if (reduced.matches) finish(); }

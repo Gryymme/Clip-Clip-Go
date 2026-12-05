@@ -24,6 +24,12 @@ pub fn close_requested(window: &tauri::Window, event: &tauri::WindowEvent) {
     };
     let app = window.app_handle().clone();
     let session = app.state::<Session>();
+    // Resolve the editor's edits before starting Queue shutdown. Closing
+    // the main window again after the editor closes follows the usual path.
+    if crate::sign_pdf::resolve_before_exit(&app) {
+        api.prevent_close();
+        return;
+    }
     if session.closing.load(Ordering::SeqCst) {
         api.prevent_close();
         return;
@@ -50,12 +56,14 @@ pub fn confirm_queue_close(app: tauri::AppHandle, waiting: u32, running: u32) {
 }
 fn confirm_close(app: tauri::AppHandle, waiting: u32, running: u32) {
     let occupied = !app.state::<crate::conversion::Runtime>().core.settled();
-    if waiting == 0 && running == 0 && !occupied {
+    let staged_pdf = crate::sign_pdf::has_staged_draft(&app);
+    if waiting == 0 && running == 0 && !occupied && !staged_pdf {
         exit_after_cleanup(app);
         return;
     }
     let callback_app = app.clone();
-    app.dialog().message(format!("Close ClipClipGO? {waiting} waiting job(s) will be discarded; {running} processing job(s) will be stopped. Any active inspection will stop too. Waiting jobs are not resumed after restarting."))
+    let draft_warning = if staged_pdf { "\n\nYour staged Sign PDF edits will be lost unless you save a PDF copy before closing." } else { "" };
+    app.dialog().message(format!("Close ClipClipGO? {waiting} waiting job(s) will be discarded; {running} processing job(s) will be stopped. Any active inspection will stop too. Waiting jobs are not resumed after restarting.{draft_warning}"))
         .title("Work is still in this session")
         .buttons(MessageDialogButtons::OkCancelCustom("Close and stop work".into(), "Keep working".into()))
         .show(move |yes| {
@@ -63,6 +71,15 @@ fn confirm_close(app: tauri::AppHandle, waiting: u32, running: u32) {
             else { callback_app.state::<Session>().confirming.store(false, Ordering::SeqCst); }
         });
 }
+pub(crate) fn queue_ready(app: &tauri::AppHandle) -> bool {
+    app.state::<Session>().frontend_ready.load(Ordering::SeqCst)
+}
+
+pub(crate) fn is_closing(app: &tauri::AppHandle) -> bool {
+    let session = app.state::<Session>();
+    session.confirming.load(Ordering::SeqCst) || session.closing.load(Ordering::SeqCst)
+}
+
 fn exit_after_cleanup(app: tauri::AppHandle) {
     app.state::<Session>().closing.store(true, Ordering::SeqCst);
     let core = app.state::<crate::conversion::Runtime>().core.clone();

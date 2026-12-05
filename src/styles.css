@@ -152,6 +152,7 @@ p { margin-block: 0; }
 .button-primary { border-color: var(--color-action-border); background: var(--color-accent); color: var(--color-on-accent); padding-inline: var(--space-5); }
 .button-secondary { border-color: var(--color-button-border); background: transparent; color: var(--color-text); }
 .button-destructive { color: var(--color-error); }
+.button-secondary.button-file-remove { color: var(--color-text); }
 .button-quiet { background: transparent; border-color: transparent; color: var(--color-secondary); }
 .button:disabled { cursor: not-allowed; color: var(--color-secondary); background: var(--color-sidebar); border-color: var(--color-border); }
 .button-quiet:disabled { background: transparent; border-color: transparent; opacity: .65; }
@@ -248,6 +249,7 @@ progress:indeterminate::-webkit-progress-value { background: transparent; }
 .image-pdf-list .file-summary-actions { grid-column: 2; }
 .image-pdf-list .image-pdf-actions { margin: 0; }
 .button-quiet.button-destructive { color: var(--color-error); }
+.button-secondary.button-file-remove { color: var(--color-text); }
 .button-secondary:enabled:active,.button-quiet:enabled:active { background: var(--color-hover); color: var(--color-text); }
 @container (max-width: 18rem) { .image-pdf-list .file-summary-actions { grid-column: 1 / -1; } }
 

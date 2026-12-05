@@ -184,7 +184,7 @@ impl Record {
                 .chars()
                 .all(|c| c.is_ascii_alphanumeric() || c == '-')
             || self.id.is_empty()
-            || !["Converter", "Images to PDF", "Merge PDF", "Downloader"]
+            || !["Converter", "Images to PDF", "Merge PDF", "Sign PDF", "Downloader"]
                 .contains(&self.task.as_str())
             || !["completed", "failed", "cancelled"].contains(&self.status.as_str())
             || !["image", "video", "audio", "document"].contains(&self.category.as_str())
@@ -918,14 +918,18 @@ fn write_preview(root:&Path,key:&str,image:crate::preview::Thumbnail)->Result<()
     let row=crate::history_cache::Row{key:key.into(),bytes:data_url.len() as u64*2,hash,at:std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis() as u64,image:crate::history_cache::Image{data_url,width,height}};
     cache_op(root,crate::history_cache::Change::Put{row})?;Ok(())
 }
+fn permits_output_preview(record: &Record) -> bool {
+    record.status == "completed" && record.task != "Sign PDF"
+}
+
 fn fast_preview(app:&tauri::AppHandle,id:&str)->Option<crate::preview::Thumbnail>{
-    let state=app.state::<Runtime>();let reference={let mut store=state.0.lock().ok()?;store.load(&location(app).ok()?).ok()?.records.iter().find(|r|r.id==id)?.thumbnail.clone()?};
+    let state=app.state::<Runtime>();let reference={let mut store=state.0.lock().ok()?;store.load(&location(app).ok()?).ok()?.records.iter().find(|r|r.id==id&&permits_output_preview(r))?.thumbnail.clone()?};
     match output_state(Path::new(&reference.output)){OutputState::Unavailable=>{},OutputState::Present(size,modified) if size==reference.size&&modified==reference.modified=>{},_=>return None}
     read_cached(&cache_root(app).ok()?,&reference.key)
 }
 fn reconcile_preview(app:&tauri::AppHandle,id:&str)->Result<crate::preview::Thumbnail>{
     let state=app.state::<Runtime>();let location=location(app)?;let root=cache_root(app)?;
-    reconcile_record(&mut ||{let mut store=state.0.lock().unwrap();Ok(store.load(&location)?.records.iter().find(|r|r.id==id&&r.status=="completed").cloned())},&root,&mut |reference|{let mut store=state.0.lock().unwrap();record_preview(&mut store,&location,id,reference)},&mut |path|{
+    reconcile_record(&mut ||{let mut store=state.0.lock().unwrap();Ok(store.load(&location)?.records.iter().find(|r|r.id==id&&permits_output_preview(r)).cloned())},&root,&mut |reference|{let mut store=state.0.lock().unwrap();record_preview(&mut store,&location,id,reference)},&mut |path|{
         {let mut store=state.0.lock().unwrap();let saved=store.load(&location)?;clean_preview_orphans(&root,&saved.records)?;}
         let fingerprint=format!("{}:{:?}",path.to_string_lossy(),output_state(path));
         if PREVIEW_FAILURES.lock().unwrap().contains(&fingerprint){return Err("Preview unavailable for this output fingerprint".into());}
@@ -989,7 +993,7 @@ fn schedule_previews(app:&tauri::AppHandle){
     let app=app.clone();tauri::async_runtime::spawn_blocking(move||{
         loop {
             PREVIEW_DIRTY.store(false,SeqCst);
-            let ids={let state=app.state::<Runtime>();let mut store=state.0.lock().unwrap();location(&app).and_then(|path|store.load(&path)).map(|saved|saved.records.iter().filter(|r|r.status=="completed").map(|r|r.id.clone()).collect::<Vec<_>>()).unwrap_or_default()};
+            let ids={let state=app.state::<Runtime>();let mut store=state.0.lock().unwrap();location(&app).and_then(|path|store.load(&path)).map(|saved|saved.records.iter().filter(|r|permits_output_preview(r)).map(|r|r.id.clone()).collect::<Vec<_>>()).unwrap_or_default()};
             for id in ids.into_iter().take(500){
                 {let _serial=PREVIEW_SERIAL.lock().unwrap();let _=reconcile_preview(&app,&id);}
                 use tauri::Emitter;let _=app.emit("history-preview-ready",&id);
@@ -1009,7 +1013,7 @@ pub(crate) fn preview_cache_request(app:&tauri::AppHandle,change:crate::history_
     match change {
         crate::history_cache::Change::Put{row}=>{
             let state=app.state::<Runtime>();let mut store=state.0.lock().unwrap();let location=location(app)?;
-            let record=store.load(&location)?.records.iter().find(|r|r.id==row.key&&r.status=="completed").cloned().ok_or("Record unavailable")?;
+            let record=store.load(&location)?.records.iter().find(|r|r.id==row.key&&permits_output_preview(r)).cloned().ok_or("Record unavailable")?;
             if record.thumbnail.is_some(){return Ok(serde_json::Value::Null);}
             clean_preview_orphans(&root,&store.load(&location)?.records)?;
             let output=record.published_files.iter().find(|p|output_state(Path::new(&p.path))==OutputState::Present(p.size,p.modified)).ok_or("Output unavailable or changed")?;
@@ -1046,6 +1050,14 @@ mod thumbnail_tests {
         reconcile_record(&mut ||Ok(state.borrow_mut().load(history)?.records.first().cloned()),cache,&mut |reference|record_preview(&mut state.borrow_mut(),history,"persistent-job",reference),generate,probe)
     }
     fn local(path:&Path)->Result<crate::preview::Thumbnail>{crate::preview::history_output(path,None)}
+    #[test]
+    fn sign_pdf_outputs_are_excluded_from_history_preview_storage() {
+        let (_dir, history, _cache) = setup();
+        let mut record = Store::default().load(&history).unwrap().records[0].clone();
+        assert!(permits_output_preview(&record));
+        record.task = "Sign PDF".into();
+        assert!(!permits_output_preview(&record));
+    }
     #[test]
     fn migration_rejects_oversized_and_mismatched_pngs_before_resizing() {
         use base64::Engine;

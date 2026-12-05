@@ -1,11 +1,13 @@
 import {invoke, isTauri} from '@tauri-apps/api/core';
 import {themeController, type ResolvedTheme} from './theme';
 import {appearanceDriver} from './nativeAppearance';
+import {afterMainCommit} from './mainStartup';
 
 let applied = false;
 let clearThemeMotion: ReturnType<typeof setTimeout>;
 let resolved: ResolvedTheme = 'light';
 let glass = false;
+let started = false;
 const root = document.documentElement;
 const nativeAppearance = appearanceDriver(
   (dark, glass) => isTauri() ? invoke<boolean>('set_appearance', {dark, glass}) : Promise.resolve(false),
@@ -37,13 +39,17 @@ export const theme = themeController(
     root.dataset.theme = resolved = value;
     root.style.colorScheme = value;
     glass = preference === 'system' || preference.startsWith('glass-');
-    nativeAppearance(value, glass);
+    if (started) nativeAppearance(value, glass);
     applied = true;
   },
 );
 // Recheck read-only Windows policy while glass is selected. Native code caches
 // unchanged effects. Visibility/focus handles changes made while minimized.
 function refresh() { if (glass && !document.hidden) nativeAppearance(resolved, glass); }
-window.addEventListener('focus', refresh);
-document.addEventListener('visibilitychange', refresh);
-if (isTauri()) setInterval(refresh, 3000);
+afterMainCommit(() => {
+  started = true;
+  nativeAppearance(resolved, glass);
+  window.addEventListener('focus', refresh);
+  document.addEventListener('visibilitychange', refresh);
+  if (isTauri()) setInterval(refresh, 3000);
+});

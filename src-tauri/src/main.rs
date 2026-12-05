@@ -19,6 +19,8 @@ mod preview;
 mod process;
 mod process_tree;
 mod session;
+mod sign_pdf;
+use sign_pdf::signatures;
 mod startup_position;
 mod text;
 
@@ -30,6 +32,7 @@ fn main() {
         .manage(appearance::Appearance::default())
         .manage(history::Runtime::default())
         .manage(session::Session::default())
+        .manage(sign_pdf::Runtime::default())
         .manage(conversion::Runtime::default())
         .manage(downloader::Runtime::default())
         .manage(companion::Runtime::default())
@@ -47,6 +50,10 @@ fn main() {
         })
         .plugin(tauri_plugin_dialog::init())
         .on_window_event(|window, event| {
+            sign_pdf::window_event(window, event);
+            if window.label() != "main" {
+                return;
+            }
             session::close_requested(window, event);
             if matches!(event, tauri::WindowEvent::Focused(_)) {
                 appearance::refresh_frame(window);
@@ -97,6 +104,27 @@ fn main() {
             media::select_images,
             media::select_pdfs,
             conversion::start_merge_pdf,
+            sign_pdf::probe_sign_pdf,
+            sign_pdf::open_sign_pdf,
+            sign_pdf::sign_pdf_document,
+            signatures::pick_signature_image,
+            signatures::read_dropped_signature_image,
+            signatures::list_saved_signatures,
+            signatures::use_saved_signature,
+            signatures::delete_saved_signature,
+            signatures::adjust_signature_image,
+            signatures::create_signature_asset,
+            signatures::preview_signature_asset,
+            signatures::release_signature_resource,
+            sign_pdf::sign_pdf_font,
+            sign_pdf::render_sign_pdf_page,
+            sign_pdf::stage_sign_pdf_draft,
+            sign_pdf::sign_pdf_state,
+            sign_pdf::clear_sign_pdf_draft,
+            sign_pdf::close_sign_pdf,
+            sign_pdf::prepare_sign_pdf_export,
+            sign_pdf::run_sign_pdf_save,
+            sign_pdf::cancel_sign_pdf_save,
             media::claim_drop,
             conversion::start_images_pdf,
             conversion::start_conversion,

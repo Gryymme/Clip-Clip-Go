@@ -3,7 +3,7 @@ import type {SelectedFile} from '../converter/selection.ts';
 import type { ConversionJob } from '../converter/conversion.ts';
 import type { DownloadJob } from '../downloader/model.ts';
 import type {SavedDiagnostics} from './diagnostics.ts';
-export type TaskType = 'Converter' | 'Images to PDF' | 'Merge PDF' | 'Downloader';
+export type TaskType = 'Converter' | 'Images to PDF' | 'Merge PDF' | 'Sign PDF' | 'Downloader';
 export type Status = 'waiting' | 'running' | 'cancelling' | 'completed' | 'failed' | 'cancelled';
 export interface Progress { stage: string; percent: number | null; destination?: string; conversion?: ConversionJob; download?: DownloadJob; }
 export interface Entry extends Progress {

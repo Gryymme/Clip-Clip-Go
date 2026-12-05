@@ -7,6 +7,7 @@ import {listen} from '@tauri-apps/api/event';
 import { useSyncExternalStore } from 'react';
 import { Scheduler, type Progress, type TaskType, type Entry } from './scheduler';
 import {executeNative} from './runner';
+import {afterMainCommit} from '../mainStartup';
 import type { ConversionJob } from '../converter/conversion';
 import type { DownloadJob, DownloadSettings } from '../downloader/model';
 
@@ -21,13 +22,41 @@ function counts() {
   return {waiting:entries.filter(e => e.status === 'waiting').length, running:entries.filter(e => ['running','cancelling'].includes(e.status)).length};
 }
 // Registered once with the session, independent of StrictMode and page mounts.
-if (isTauri()) {
+if (isTauri()) afterMainCommit(() => {
   void Promise.all([
+
     listen('queue-close-requested', () => { void invoke('confirm_queue_close', counts()); }),
     listen('queue-shutdown', () => queue.shutdown()),
     listen('history-flush-requested', async()=>{while(queue.getSnapshot().some(e=>['running','cancelling'].includes(e.status)))await new Promise(r=>setTimeout(r,50));await history.drain();await invoke('history_flush_done');}),
   ]).then(() => invoke('queue_counts', counts())).catch(() => {});
+});
+type SignPdfExport = {ticket:number; name:string; source:string; destination:string};
+export async function submitSignPdfExport() {
+  const request = await invoke<SignPdfExport | null>('prepare_sign_pdf_export');
+  if (!request) return null;
+  const {ticket, name, source, destination} = request;
+  const cancel = () => invoke<void>('cancel_sign_pdf_save', {ticket});
+  try {
+    return queue.submit({type:'Sign PDF', title:name, source, destination, summary:'PDF · Edited copy'}, {
+      async run(signal, update) {
+        const abort = () => { void cancel().catch(() => {}); };
+        signal.addEventListener('abort', abort, {once:true});
+        try {
+          update({stage:'Applying edits and validating the PDF…', percent:null});
+          const output = await invoke<string>('run_sign_pdf_save', {ticket});
+          update({stage:'Output saved and validated.', percent:null, destination:output});
+        } finally {
+          signal.removeEventListener('abort', abort);
+        }
+      },
+      dispose: cancel,
+    });
+  } catch (error) {
+    await cancel().catch(() => {});
+    throw error;
+  }
 }
+
 const delay = () => new Promise<void>(resolve => setTimeout(resolve, 250));
 export async function runNative(
   kind: 'conversion' | 'download', start: () => Promise<ConversionJob | DownloadJob>,

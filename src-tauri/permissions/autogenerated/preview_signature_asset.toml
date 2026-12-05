@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-preview-signature-asset"
+description = "Enables the preview_signature_asset command without any pre-configured scope."
+commands.allow = ["preview_signature_asset"]
+
+[[permission]]
+identifier = "deny-preview-signature-asset"
+description = "Denies the preview_signature_asset command without any pre-configured scope."
+commands.deny = ["preview_signature_asset"]

@@ -26,7 +26,23 @@ test('every exposed native command has an explicit local capability',async()=>{
  assert.deepEqual(declared,handlers,'A handler missing from AppManifest bypasses the explicit command ACL');
  const capability=await json('src-tauri/capabilities/main.json');
  assert.equal(capability.local,true);assert.equal(capability.remote,undefined);assert.deepEqual(capability.windows,['main']);
- const permissions=capability.permissions.filter(p=>!p.startsWith('core:')).sort();
+ const editor=await json('src-tauri/capabilities/sign-pdf.json');
+ assert.equal(editor.local,true);assert.equal(editor.remote,undefined);assert.deepEqual(editor.windows,['sign-pdf']);
+ assert.deepEqual([...editor.permissions].sort(),[
+  'allow-close-sign-pdf','allow-render-sign-pdf-page','allow-stage-sign-pdf-draft',
+  'allow-sign-pdf-document','allow-sign-pdf-font',
+  'allow-pick-signature-image',
+  'allow-read-dropped-signature-image',
+  'allow-list-saved-signatures',
+  'allow-use-saved-signature',
+  'allow-delete-saved-signature',
+  'allow-adjust-signature-image',
+  'allow-create-signature-asset',
+  'allow-preview-signature-asset',
+  'allow-release-signature-resource',
+  'core:event:allow-listen','core:event:allow-unlisten',
+ ].sort());
+ const permissions=[...capability.permissions,...editor.permissions].filter(p=>!p.startsWith('core:')).sort();
  assert.deepEqual(permissions,handlers.map(c=>'allow-'+c.replaceAll('_','-')).sort());
 });
 

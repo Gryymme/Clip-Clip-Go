@@ -1,0 +1,25 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "sign-pdf",
+  "description": "Access only the active Sign PDF document and its scoped preview, draft staging and close commands.",
+  "local": true,
+  "windows": ["sign-pdf"],
+  "permissions": [
+    "core:event:allow-listen",
+    "core:event:allow-unlisten",
+    "allow-sign-pdf-document",
+    "allow-pick-signature-image",
+    "allow-read-dropped-signature-image",
+    "allow-list-saved-signatures",
+    "allow-use-saved-signature",
+    "allow-delete-saved-signature",
+    "allow-adjust-signature-image",
+    "allow-create-signature-asset",
+    "allow-preview-signature-asset",
+    "allow-release-signature-resource",
+    "allow-sign-pdf-font",
+    "allow-render-sign-pdf-page",
+    "allow-stage-sign-pdf-draft",
+    "allow-close-sign-pdf"
+  ]
+}

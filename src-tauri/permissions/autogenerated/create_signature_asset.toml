@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-create-signature-asset"
+description = "Enables the create_signature_asset command without any pre-configured scope."
+commands.allow = ["create_signature_asset"]
+
+[[permission]]
+identifier = "deny-create-signature-asset"
+description = "Denies the create_signature_asset command without any pre-configured scope."
+commands.deny = ["create_signature_asset"]

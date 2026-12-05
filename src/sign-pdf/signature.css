@@ -1,0 +1,360 @@
+
+.sign-page[data-signature-placement="true"] > img { cursor: crosshair; }
+.sign-signature { position: absolute; cursor: grab; touch-action: none; user-select: none; }
+.sign-signature::before {
+  content: "";
+  position: absolute;
+  inset: 50% auto auto 50%;
+  width: max(100%, 16px);
+  height: max(100%, 16px);
+  translate: -50% -50%;
+}
+.sign-signature:active { cursor: grabbing; }
+.sign-signature[data-active="true"] { outline: 1px dashed #2868c3; z-index: 2; }
+.sign-signature:focus-visible { outline: 2px solid var(--color-focus); }
+.sign-signature img { width: 100%; height: 100%; display: block; pointer-events: none; }
+.signature-loading { position: absolute; inset: 0; border: 1px dashed #8995a5; pointer-events: none; }
+.signature-corner {
+  position: absolute;
+  width: 18px;
+  height: 18px;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  background: transparent;
+  border: 0;
+  border-radius: 50%;
+  touch-action: none;
+}
+.signature-corner::before {
+  content: "";
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  border: 2px solid #2868c3;
+  background: #fff;
+}
+.signature-corner-nw { top: min(-9px, calc(50% - 18px)); left: min(-9px, calc(50% - 18px)); cursor: nwse-resize; }
+.signature-corner-ne { top: min(-9px, calc(50% - 18px)); right: min(-9px, calc(50% - 18px)); cursor: nesw-resize; }
+.signature-corner-sw { bottom: min(-9px, calc(50% - 18px)); left: min(-9px, calc(50% - 18px)); cursor: nesw-resize; }
+.signature-corner-se { bottom: min(-9px, calc(50% - 18px)); right: min(-9px, calc(50% - 18px)); cursor: nwse-resize; }
+.sign-page:has(.sign-signature[data-active="true"]) {
+  z-index: 1;
+  overflow-clip-margin: 32px;
+}
+.signature-rotate {
+  cursor: url('./rotate-cursor.svg') 14 14, grab;
+}
+.signature-rotate.signature-corner-nw { translate: -16px -16px; }
+.signature-rotate.signature-corner-ne { translate: 16px -16px; }
+.signature-rotate.signature-corner-sw { translate: -16px 16px; }
+.signature-rotate.signature-corner-se { translate: 16px 16px; }
+.signature-rotate::before { content: none; }
+.signature-rotate .icon { width: 14px; height: 14px; opacity: 0; color: #2868c3; }
+.signature-rotate:hover .icon, .signature-rotate:focus-visible .icon { opacity: 1; }
+@media (any-pointer: coarse) { .signature-rotate .icon { opacity: 1; } }
+.signature-corner:disabled { cursor: default; opacity: .65; }
+.signature-preview-error { position: absolute; top: 50%; left: 50%; translate: -50% -50%; }
+.signature-toolbar .sign-toolbar-row { padding-inline-start: 5px; }
+.signature-toolbar output { min-width: 6ch; text-align: center; }
+.signature-placement-help .button { font-size: var(--text-small); white-space: normal; }
+
+.sign-text-grip {
+  position: absolute;
+  z-index: 1;
+  left: var(--sign-grip-left);
+  top: 0;
+  display: grid;
+  width: min(20px, max(12px, -1 * var(--sign-grip-left)));
+  min-height: 23px;
+  height: 100%;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 3px 0 0 3px;
+  background: #2868c3;
+  color: #fff;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+.sign-text-grip > svg { width: 11px; height: 14px; pointer-events: none; }
+.sign-text-grip:not(:disabled):active { cursor: grabbing; }
+.sign-text-grip:focus-visible { outline: 2px solid var(--color-focus); outline-offset: -2px; }
+.sign-text-grip:disabled { opacity: .65; cursor: default; }
+
+.sign-editor > .companion-dialog:has(.signature-create) {
+  inline-size: min(39rem, calc(100vw - 2rem));
+  block-size: min(34rem, calc(100dvh - 2rem));
+}
+.signature-create {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  gap: var(--space-3);
+  inline-size: 100%;
+  min-inline-size: 0;
+}
+.companion-dialog:has(.signature-create) > .companion-dialog-content {
+  display: flex;
+  overflow: hidden;
+  scrollbar-gutter: auto;
+  padding-inline: var(--space-4);
+}
+.signature-tabs-inset, .signature-dialog-body {
+  scrollbar-gutter: stable both-edges;
+  min-inline-size: 0;
+}
+.signature-tabs-inset { overflow: hidden; }
+.signature-dialog-body {
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.signature-create [hidden] { display: none; }
+.signature-tabs {
+  --tab-gap: 2px;
+  --tab-inset: 2px;
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(3,minmax(0,1fr));
+  gap: var(--tab-gap);
+  padding: var(--tab-inset);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-surface);
+  background: var(--color-surface);
+}
+.signature-tabs::before {
+  content: "";
+  position: absolute;
+  inset: var(--tab-inset) auto var(--tab-inset) var(--tab-inset);
+  box-sizing: border-box;
+  width: calc((100% - 2 * var(--tab-inset) - 2 * var(--tab-gap)) / 3);
+  transform: translateX(calc(var(--signature-tab) * (100% + var(--tab-gap))));
+  border: 1px solid var(--color-control-border);
+  border-radius: max(0px, calc(var(--radius-surface) - 3px));
+  background: var(--color-accent-surface);
+  transition: transform 180ms cubic-bezier(.65, 0, .35, 1);
+  pointer-events: none;
+}
+.signature-tabs[data-keyboard="true"]::before { transition: none; }
+.signature-tabs button {
+  position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  min-width: 0;
+  row-gap: 2px;
+  align-items: center;
+  justify-content: center;
+  column-gap: var(--space-2);
+  min-height: 36px;
+  padding: var(--space-1);
+  border: 1px solid transparent;
+  border-radius: max(0px, calc(var(--radius-surface) - 3px));
+  color: var(--color-text);
+  background: transparent;
+  cursor: pointer;
+  font: inherit;
+}
+.signature-tabs button[aria-selected="true"] { font-weight: var(--weight-heading); }
+.signature-tabs button:disabled { opacity: .65; cursor: default; }
+.signature-create .icon { width: 1rem; height: 1rem; flex: none; }
+.signature-draw-panel {
+  display: grid;
+  gap: var(--space-2);
+  padding: var(--space-2);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-surface);
+  background: var(--color-surface);
+}
+.signature-colors { display: flex; flex-wrap: wrap; gap: var(--space-1); }
+.signature-colors .sign-tool-button { min-width: 34px; min-height: 32px; }
+.signature-pad {
+  overflow: hidden;
+  border: 1px solid #c9c9c9;
+  border-radius: calc(var(--radius-surface) - 2px);
+  background: #f3f3f3;
+  color: #315e9b;
+}
+.signature-pad svg {
+  position: relative;
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 640 / 220;
+  touch-action: none;
+  cursor: crosshair;
+  user-select: none;
+}
+.signature-pad span {
+  display: block;
+  border-top: 1px solid #7393ca;
+  padding: 4px;
+  text-align: center;
+  font-size: var(--text-small);
+  user-select: none;
+}
+.signature-draw-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+.signature-draw-actions button:last-child { margin-inline-start: auto; }
+.signature-draw-actions button:first-child .icon,
+.signature-draw-actions button:nth-child(2) .icon { translate: 0 1px; }
+.signature-upload-area {
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  gap: var(--space-3);
+  min-height: clamp(8rem, 28vh, 13rem);
+  padding: var(--space-3);
+  border: 1px dashed var(--color-control-border);
+  border-radius: var(--radius-surface);
+  background: var(--color-surface);
+}
+.signature-upload-area[data-drag-over="true"] {
+  border-color: var(--color-focus);
+  background: var(--color-accent-surface);
+}
+.signature-upload-prompt {
+  display: grid;
+  justify-items: center;
+  gap: var(--space-2);
+  text-align: center;
+}
+.signature-upload-prompt p { max-inline-size: 34ch; margin: 0; }
+.signature-upload-preview {
+  display: block;
+  inline-size: 100%;
+  block-size: clamp(5rem, 20vh, 10.5rem);
+  object-fit: contain;
+  border-radius: var(--radius-surface);
+  background: repeating-conic-gradient(#dedede 0% 25%, #fff 0% 50%) 50% / 14px 14px;
+}
+.signature-upload-controls {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--space-2);
+  margin-top: var(--space-2);
+}
+.signature-upload-controls > .button { white-space: nowrap; justify-self: end; }
+.signature-sensitivity {
+  display: grid;
+  grid-template-columns: minmax(0, max-content) minmax(0, 8.5rem);
+  align-items: center;
+  gap: var(--space-2);
+  font-size: var(--text-small);
+}
+@media (max-width: 500px) {
+  .signature-upload-controls { grid-template-columns: minmax(0, 1fr); }
+}
+.signature-sensitivity select {
+  min-width: 0;
+  max-width: 100%;
+  padding: var(--space-1);
+  border: 1px solid var(--color-control-border);
+  border-radius: calc(var(--radius-surface) - 2px);
+  color: var(--color-text);
+  background: var(--color-surface);
+  font: inherit;
+}
+.signature-create-actions {
+  display: flex;
+  align-items: end;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+.signature-create .selection-error, .signature-draw-panel .field-help { margin: var(--space-1) 0; }
+.signature-create-actions > .button { flex-shrink: 0; }
+.signature-operation-error { margin-inline-end: auto; flex: 1 1 12rem; }
+.signature-saved-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 9rem), 1fr));
+  gap: var(--space-2);
+  list-style: none;
+  padding: var(--space-1) 0;
+  margin: 0;
+}
+.signature-saved-item {
+  position: relative;
+  min-inline-size: 0;
+}
+.signature-saved-card {
+  display: grid;
+  inline-size: 100%;
+  gap: var(--space-2);
+  padding: var(--space-2);
+  border: 1px solid var(--color-control-border);
+  border-radius: var(--radius-surface);
+  background: var(--color-surface);
+  color: inherit;
+  font: inherit;
+  font-size: var(--text-description);
+  text-align: start;
+  cursor: pointer;
+}
+.signature-saved-card[aria-pressed="true"] {
+  border-color: var(--color-focus);
+  background: var(--color-accent-surface);
+}
+.signature-saved-card span {
+  display: grid;
+  place-items: center;
+  height: 70px;
+  padding: var(--space-1);
+  border-radius: calc(var(--radius-surface) - 2px);
+  background: #f3f3f3;
+}
+.signature-saved-card img { max-width: 100%; max-height: 62px; object-fit: contain; }
+.signature-saved-card:disabled { opacity: .65; cursor: default; }
+.signature-saved-card:focus-visible { outline: 2px solid var(--color-focus); outline-offset: -2px; }
+.signature-saved-delete {
+  position: absolute;
+  z-index: 1;
+  inset: var(--space-2) var(--space-2) auto auto;
+  min-inline-size: 32px;
+  min-block-size: 32px;
+  border-color: var(--color-control-border);
+  background: var(--color-surface);
+}
+@media (hover: hover) and (pointer: fine) {
+  .signature-saved-delete { opacity: 0; pointer-events: none; }
+  .signature-saved-item:is(:hover, :focus-within) .signature-saved-delete { opacity: 1; pointer-events: auto; }
+}
+@media (any-pointer: coarse) {
+  .signature-saved-delete { opacity: 1; pointer-events: auto; }
+}
+.signature-saved-message {
+  margin-block: var(--space-2);
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.signature-upload-notice {
+  position: fixed;
+  inset: var(--space-3) auto auto 50%;
+  margin: 0;
+  max-inline-size: calc(100vw - 2 * var(--space-3));
+  padding: var(--space-2) var(--space-4);
+  border: 1px solid var(--color-control-border);
+  border-radius: var(--radius-surface);
+  background: var(--color-dialog-background);
+  color: var(--color-text);
+  opacity: 0;
+  translate: -50% calc(-100% - var(--space-3));
+  transition: translate 180ms var(--motion-ease), opacity 160ms var(--motion-ease);
+  pointer-events: none;
+}
+.signature-upload-notice[data-shown="true"] { opacity: 1; translate: -50% 0; }
+.signature-upload-notice[data-fallback="true"] { display: block; z-index: 4; }
+@starting-style {
+  .signature-upload-notice[data-shown="true"] { opacity: 0; translate: -50% calc(-100% - var(--space-3)); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .signature-tabs::before, .signature-upload-notice { transition: none; }
+}

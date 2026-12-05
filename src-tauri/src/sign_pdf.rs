@@ -1,0 +1,718 @@
+use crate::{
+    conversion::{destination_path, save_destination, Runtime as Conversion},
+    engine::OutputFormat,
+    pdf::sign::{self, DocumentInfo, TextBox},
+    process::{Control, Result},
+};
+pub mod signatures;
+
+use crate::pdf::sign::signature::{self, AssetInfo, Placed, Placement};
+use serde::Serialize;
+use std::{
+    fs::File,
+    path::PathBuf,
+    sync::{
+        atomic::{AtomicBool, AtomicU32, Ordering},
+        Arc, Mutex,
+    },
+};
+use tauri::{Emitter, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
+
+const LABEL: &str = "sign-pdf";
+
+#[derive(Default)]
+pub struct Runtime {
+    opening: AtomicBool,
+    next_ticket: AtomicU32,
+    document: Mutex<Option<Arc<EditorDocument>>>,
+    drafts: DraftSlot,
+    export: Mutex<Export>,
+}
+
+struct Source {
+    path: PathBuf,
+    file: File,
+    info: DocumentInfo,
+    name: String,
+}
+
+struct EditorDocument {
+    source: Arc<Source>,
+    ready: AtomicBool,
+    rendering: AtomicBool,
+    staging: AtomicBool,
+    signatures: signatures::Assets,
+}
+
+struct Draft {
+    source: Arc<Source>,
+    boxes: Vec<TextBox>,
+    signatures: Vec<Placed>,
+}
+
+#[derive(Default)]
+struct DraftSlot(Mutex<Option<Arc<Draft>>>);
+
+impl DraftSlot {
+    fn current(&self) -> Option<Arc<Draft>> {
+        self.0.lock().unwrap().clone()
+    }
+
+    fn stage(&self, source: Arc<Source>, boxes: Vec<TextBox>, signatures: Vec<Placed>) {
+        *self.0.lock().unwrap() = (!boxes.is_empty() || !signatures.is_empty()).then(|| {
+            Arc::new(Draft {
+                source,
+                boxes,
+                signatures,
+            })
+        });
+    }
+
+    fn clear(&self) {
+        self.0.lock().unwrap().take();
+    }
+
+    fn on_published(&self, published: &Arc<Draft>) {
+        let mut current = self.0.lock().unwrap();
+        if current
+            .as_ref()
+            .is_some_and(|item| Arc::ptr_eq(item, published))
+        {
+            current.take();
+        }
+    }
+}
+
+#[derive(Default)]
+enum Export {
+    #[default]
+    Idle,
+    Choosing,
+    Waiting(Work),
+    Running {
+        ticket: u32,
+        control: Arc<Control>,
+    },
+}
+
+struct Work {
+    ticket: u32,
+    path: PathBuf,
+    draft: Arc<Draft>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EditorInfo {
+    name: String,
+    #[serde(flatten)]
+    info: DocumentInfo,
+    boxes: Vec<TextBox>,
+    signatures: Vec<Placement>,
+    signature_assets: Vec<AssetInfo>,
+}
+
+#[derive(Serialize)]
+pub struct SaveTicket {
+    ticket: u32,
+    name: String,
+    source: String,
+    destination: String,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct State {
+    staged: bool,
+    editor_open: bool,
+    exporting: bool,
+}
+
+struct ClearFlag<'a>(&'a AtomicBool);
+impl Drop for ClearFlag<'_> {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::SeqCst);
+    }
+}
+
+impl Runtime {
+    fn editor_open(&self) -> bool {
+        self.opening.load(Ordering::SeqCst) || self.document.lock().unwrap().is_some()
+    }
+}
+
+fn announce(app: &tauri::AppHandle) {
+    let _ = app.emit_to("main", "sign-pdf-state-changed", ());
+}
+
+fn document(app: &tauri::AppHandle) -> Result<Arc<EditorDocument>> {
+    app.state::<Runtime>()
+        .document
+        .lock()
+        .unwrap()
+        .clone()
+        .ok_or_else(|| "The editor document is no longer available.".into())
+}
+
+fn check_window(window: &WebviewWindow, label: &str) -> Result<()> {
+    if window.label() == label {
+        Ok(())
+    } else {
+        Err("This window cannot access that PDF command.".into())
+    }
+}
+
+fn bring_forward(window: &WebviewWindow) {
+    let _ = window.unminimize();
+    let _ = window.set_focus();
+}
+
+pub fn has_staged_draft(app: &tauri::AppHandle) -> bool {
+    app.state::<Runtime>().drafts.current().is_some()
+}
+
+pub fn resolve_before_exit(app: &tauri::AppHandle) -> bool {
+    if let Some(editor) = app.get_webview_window(LABEL) {
+        bring_forward(&editor);
+        if editor_ready(app) {
+            let _ = app.emit_to(LABEL, "sign-pdf-close-requested", true);
+        } else {
+            let _ = editor.close();
+        }
+        return true;
+    }
+    let state = app.state::<Runtime>();
+    // The native Save dialog must settle before starting app shutdown.
+    state.opening.load(Ordering::SeqCst)
+        || matches!(*state.export.lock().unwrap(), Export::Choosing)
+}
+
+fn editor_ready(app: &tauri::AppHandle) -> bool {
+    document(app).is_ok_and(|doc| doc.ready.load(Ordering::SeqCst))
+}
+
+pub fn window_event(window: &tauri::Window, event: &tauri::WindowEvent) {
+    if window.label() != LABEL {
+        return;
+    }
+    match event {
+        tauri::WindowEvent::CloseRequested { api, .. } if editor_ready(window.app_handle()) => {
+            api.prevent_close();
+            let _ = window
+                .app_handle()
+                .emit_to(LABEL, "sign-pdf-close-requested", false);
+        }
+        tauri::WindowEvent::DragDrop(event) => signatures::drag_drop(window, event),
+        tauri::WindowEvent::Destroyed => {
+            window.state::<Runtime>().document.lock().unwrap().take();
+            announce(window.app_handle());
+        }
+        _ => {}
+    }
+}
+
+#[tauri::command]
+pub async fn probe_sign_pdf(window: WebviewWindow, input_path: String) -> Result<usize> {
+    check_window(&window, "main")?;
+    let core = window.state::<Conversion>().core.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let lease = core.inspect()?;
+        let source = sign::open_source(&core.authorize(&input_path)?)?;
+        Ok(sign::inspect_source(&source, &lease.control)?.pages.len())
+    })
+    .await
+    .map_err(|_| "Could not validate the PDF.")?
+}
+
+#[tauri::command]
+pub async fn open_sign_pdf(window: WebviewWindow, input_path: String) -> Result<()> {
+    check_window(&window, "main")?;
+    let app = window.app_handle().clone();
+    if let Some(editor) = app.get_webview_window(LABEL) {
+        bring_forward(&editor);
+        return Ok(());
+    }
+    let state = app.state::<Runtime>();
+    if state.opening.swap(true, Ordering::SeqCst) {
+        return Ok(());
+    }
+    let opening = ClearFlag(&state.opening);
+    if crate::session::is_closing(&app) {
+        return Err("The application is closing.".into());
+    }
+    if !matches!(*state.export.lock().unwrap(), Export::Idle) {
+        return Err("Wait for the PDF export to finish before opening the editor.".into());
+    }
+    let staged = state.drafts.current();
+    let assets = signatures::Assets::reopen(
+        staged
+            .as_ref()
+            .map_or(&[], |draft| draft.signatures.as_slice()),
+    );
+    let core = app.state::<Conversion>().core.clone();
+    let source = tauri::async_runtime::spawn_blocking(move || -> Result<_> {
+        let lease = core.inspect()?;
+        let path = core.authorize(&input_path)?;
+        sign::font_metrics()?;
+        if let Some(draft) = staged {
+            if draft.source.path != path {
+                return Err("Replace the current selection before editing a different PDF.".into());
+            }
+            return Ok(draft.source.clone());
+        }
+        let file = sign::open_source(&path)?;
+        let info = sign::inspect_source(&file, &lease.control)?;
+        let name = path
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into_owned();
+        Ok(Arc::new(Source {
+            path,
+            file,
+            info,
+            name,
+        }))
+    })
+    .await
+    .map_err(|_| "Could not open the PDF.")??;
+
+    *state.document.lock().unwrap() = Some(Arc::new(EditorDocument {
+        source,
+        ready: AtomicBool::new(false),
+        rendering: AtomicBool::new(false),
+        staging: AtomicBool::new(false),
+        signatures: assets,
+    }));
+    let opened = WebviewWindowBuilder::new(&app, LABEL, WebviewUrl::App("sign-pdf.html".into()))
+        .title("Sign PDF · ClipClipGO")
+        .decorations(true)
+        .min_inner_size(540.0, 400.0)
+        .inner_size(1100.0, 820.0)
+        .on_navigation(|url| {
+            url.path() == "/sign-pdf.html"
+                && (matches!(
+                    (url.scheme(), url.host_str()),
+                    ("tauri", Some("localhost")) | ("http" | "https", Some("tauri.localhost"))
+                ) || (cfg!(debug_assertions)
+                    && url.scheme() == "http"
+                    && url.host_str() == Some("127.0.0.1")
+                    && url.port() == Some(1420)))
+        })
+        .build();
+    if let Err(error) = opened {
+        state.document.lock().unwrap().take();
+        return Err(format!("Could not create the Sign PDF window: {error}"));
+    }
+    drop(opening);
+    announce(&app);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn sign_pdf_document(window: WebviewWindow) -> Result<EditorInfo> {
+    check_window(&window, LABEL)?;
+    let doc = document(window.app_handle())?;
+    let state = window.state::<Runtime>();
+    let draft = state
+        .drafts
+        .current()
+        .filter(|draft| Arc::ptr_eq(&draft.source, &doc.source));
+    let (boxes, signatures) = draft.map_or_else(Default::default, |draft| {
+        (
+            draft.boxes.clone(),
+            draft
+                .signatures
+                .iter()
+                .map(|signature| signature.placement.clone())
+                .collect(),
+        )
+    });
+    doc.ready.store(true, Ordering::SeqCst);
+    Ok(EditorInfo {
+        name: doc.source.name.clone(),
+        info: doc.source.info.clone(),
+        boxes,
+        signatures,
+        signature_assets: doc.signatures.details(),
+    })
+}
+
+#[tauri::command]
+pub fn sign_pdf_font(window: WebviewWindow) -> Result<Vec<sign::FontMetrics>> {
+    check_window(&window, LABEL)?;
+    document(window.app_handle())?;
+    sign::font_metrics()
+}
+
+#[tauri::command]
+pub async fn render_sign_pdf_page(window: WebviewWindow, page: u16, edge: u16) -> Result<String> {
+    check_window(&window, LABEL)?;
+    let doc = document(window.app_handle())?;
+    let core = window.state::<Conversion>().core.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        if doc.rendering.swap(true, Ordering::SeqCst) {
+            return Err("Another page preview is loading.".into());
+        }
+        let _rendering = ClearFlag(&doc.rendering);
+        let lease = core.inspect()?;
+        sign::render(&doc.source.file, page, edge, &lease.control)
+    })
+    .await
+    .map_err(|_| "Could not render the PDF page.")?
+}
+
+#[tauri::command]
+pub async fn stage_sign_pdf_draft(
+    window: WebviewWindow,
+    boxes: Vec<TextBox>,
+    signatures: Vec<Placement>,
+) -> Result<()> {
+    check_window(&window, LABEL)?;
+    let app = window.app_handle().clone();
+    let doc = document(&app)?;
+    if doc.staging.swap(true, Ordering::SeqCst) {
+        return Err("The PDF draft is already being staged.".into());
+    }
+    let _staging = ClearFlag(&doc.staging);
+    let source = doc.source.clone();
+    let placed = doc.signatures.snapshot(signatures)?;
+    let (boxes, placed) = tauri::async_runtime::spawn_blocking(move || -> Result<_> {
+        sign::validate_boxes(&boxes, &source.info)?;
+        signature::validate(&placed, &source.info)?;
+        Ok((boxes, placed))
+    })
+    .await
+    .map_err(|_| "Could not validate the PDF draft.")??;
+    let state = app.state::<Runtime>();
+    let active = state.document.lock().unwrap();
+    if !active
+        .as_ref()
+        .is_some_and(|current| Arc::ptr_eq(current, &doc))
+    {
+        return Err("The editor closed before the draft could be staged.".into());
+    }
+    state.drafts.stage(doc.source.clone(), boxes, placed);
+    drop(active);
+    announce(&app);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn sign_pdf_state(window: WebviewWindow) -> Result<State> {
+    check_window(&window, "main")?;
+    let state = window.state::<Runtime>();
+    let editor_open = state.editor_open();
+    let exporting = !matches!(*state.export.lock().unwrap(), Export::Idle);
+    Ok(State {
+        staged: state.drafts.current().is_some(),
+        editor_open,
+        exporting,
+    })
+}
+
+#[tauri::command]
+pub fn clear_sign_pdf_draft(window: WebviewWindow) -> Result<()> {
+    check_window(&window, "main")?;
+    let state = window.state::<Runtime>();
+    if state.editor_open() {
+        return Err("Close the editor before changing the selected PDF.".into());
+    }
+    state.drafts.clear();
+    announce(window.app_handle());
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn prepare_sign_pdf_export(window: WebviewWindow) -> Result<Option<SaveTicket>> {
+    check_window(&window, "main")?;
+    let app = window.app_handle().clone();
+    let state = app.state::<Runtime>();
+    if crate::session::is_closing(&app) || !crate::session::queue_ready(&app) {
+        return Err("The main window's Queue is unavailable. Try again in a moment.".into());
+    }
+    let draft = {
+        let mut export = state.export.lock().unwrap();
+        if !matches!(*export, Export::Idle) || state.editor_open() {
+            return Err("Close the editor or wait for the current export to finish.".into());
+        }
+        let draft = state
+            .drafts
+            .current()
+            .ok_or("Save your edits in the editor before exporting.")?;
+        *export = Export::Choosing;
+        draft
+    };
+    announce(&app);
+    let source = draft.source.clone();
+    let destination = tauri::async_runtime::spawn_blocking(move || -> Result<_> {
+        let stem: String = source
+            .path
+            .file_stem()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .chars()
+            .take(100)
+            .collect();
+        save_destination(&window, format!("{stem} - edited.pdf"), "pdf", false)?
+            .map(|path| destination_path(&source.path, &path, OutputFormat::Pdf))
+            .transpose()
+    })
+    .await
+    .map_err(|_| "Could not prepare the PDF export.".into())
+    .and_then(|result| result);
+    let path = match destination {
+        Ok(Some(path)) => path,
+        other => {
+            *state.export.lock().unwrap() = Export::Idle;
+            announce(&app);
+            return other.map(|_| None);
+        }
+    };
+    let ticket = state.next_ticket.fetch_add(1, Ordering::SeqCst) + 1;
+    let metadata = SaveTicket {
+        ticket,
+        name: draft.source.name.clone(),
+        source: draft.source.path.to_string_lossy().into_owned(),
+        destination: path.to_string_lossy().into_owned(),
+    };
+    *state.export.lock().unwrap() = Export::Waiting(Work {
+        ticket,
+        path,
+        draft,
+    });
+    Ok(Some(metadata))
+}
+
+#[tauri::command]
+pub async fn run_sign_pdf_save(window: WebviewWindow, ticket: u32) -> Result<String> {
+    check_window(&window, "main")?;
+    let app = window.app_handle().clone();
+    let state = app.state::<Runtime>();
+    let core = window.state::<Conversion>().core.clone();
+    let (operation, work) = {
+        let mut export = state.export.lock().unwrap();
+        if !matches!(&*export, Export::Waiting(work) if work.ticket == ticket) {
+            return Err("This PDF export is no longer queued.".into());
+        }
+        let operation = core.reserve()?;
+        let Export::Waiting(work) = std::mem::replace(
+            &mut *export,
+            Export::Running {
+                ticket,
+                control: operation.control.clone(),
+            },
+        ) else {
+            unreachable!()
+        };
+        (operation, work)
+    };
+    let snapshot = work.draft.clone();
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        let draft = work.draft;
+        let result = sign::export(
+            &draft.source.file,
+            &draft.source.path,
+            &work.path,
+            &draft.source.info,
+            &draft.boxes,
+            &draft.signatures,
+            &operation.control,
+            |_| {},
+        );
+        if let Ok(path) = &result {
+            core.record_output(path);
+        }
+        operation.control.cleanup();
+        result
+    })
+    .await
+    .map_err(|_| "Could not finish the PDF export.".into())
+    .and_then(|result| result);
+    if result.is_ok() {
+        state.drafts.on_published(&snapshot);
+    }
+    *state.export.lock().unwrap() = Export::Idle;
+    announce(&app);
+    result.map(|path| path.to_string_lossy().into_owned())
+}
+
+#[tauri::command]
+pub fn cancel_sign_pdf_save(window: WebviewWindow, ticket: u32) -> Result<()> {
+    check_window(&window, "main")?;
+    let state = window.state::<Runtime>();
+    let control = {
+        let mut export = state.export.lock().unwrap();
+        match &*export {
+            Export::Waiting(work) if work.ticket == ticket => {
+                *export = Export::Idle;
+                None
+            }
+            Export::Running {
+                ticket: active,
+                control,
+            } if *active == ticket => Some(control.clone()),
+            _ => return Ok(()),
+        }
+    };
+    if let Some(control) = control {
+        control.cancel();
+    }
+    announce(window.app_handle());
+    Ok(())
+}
+
+#[tauri::command]
+pub fn close_sign_pdf(window: WebviewWindow) -> Result<()> {
+    check_window(&window, LABEL)?;
+    let doc = document(window.app_handle())?;
+    if doc.staging.swap(true, Ordering::SeqCst) {
+        return Err("Wait for the PDF draft to finish staging before closing.".into());
+    }
+    window.destroy().map_err(|_| {
+        doc.staging.store(false, Ordering::SeqCst);
+        "Could not close the PDF editor.".into()
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn staged_draft_survives_editor_discard_and_failed_export_and_jobs_own_snapshots() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("target/sign-pdf-tests");
+        std::fs::create_dir_all(&root).unwrap();
+        let temp = tempfile::tempdir_in(root).unwrap();
+        let path = temp.path().join("source.pdf");
+        sign::tests::make_source(&path);
+        let file = sign::open_source(&path).unwrap();
+        let control = Control::default();
+        let info = sign::inspect_source(&file, &control).unwrap();
+        let source = Arc::new(Source {
+            path,
+            file,
+            info,
+            name: "source.pdf".into(),
+        });
+        let state = Runtime::default();
+        let mut pixels = image::RgbaImage::new(100, 40);
+        for x in 12..80 {
+            pixels.put_pixel(x, 16, image::Rgba([120, 25, 60, 180]));
+        }
+        let original = Arc::new(signature::Original::Image(pixels));
+        let ink = Placed {
+            placement: Placement {
+                asset_id: 3,
+                page: 1,
+                x: 15.0,
+                y: 44.0,
+                width: 90.0,
+                weight: 3,
+                ink: Some(sign::Color::Green),
+                angle: 37.0,
+            },
+            original: original.clone(),
+        };
+        state.drafts.stage(
+            source.clone(),
+            vec![sign::tests::textbox(0, 25.0, 40.0, "Staged text")],
+            vec![ink],
+        );
+        let saved = state.drafts.current().unwrap();
+
+        // Reopen reads the native snapshot. An edited scratch copy leaves it untouched on discard.
+        let mut editing = saved.boxes.clone();
+        editing.clear();
+        let assets = signatures::Assets::reopen(&saved.signatures);
+        assert_eq!(assets.details()[0].id, 3);
+        assert!(assets.details()[0].is_image);
+        let mut signature_edit = assets
+            .snapshot(vec![saved.signatures[0].placement.clone()])
+            .unwrap();
+        assert!(Arc::ptr_eq(&original, &signature_edit[0].original));
+        assert!(signature_edit[0].placement.ink == Some(sign::Color::Green));
+        assert_eq!(signature_edit[0].placement.angle, 37.0);
+        signature_edit[0].placement.angle = 90.0;
+        signature_edit[0].placement.weight = 0;
+        signature_edit[0].placement.ink = None;
+        drop(signature_edit);
+        drop(assets);
+        assert_eq!(saved.signatures[0].placement.weight, 3);
+        assert_eq!(saved.signatures[0].placement.angle, 37.0);
+        assert!(saved.signatures[0].placement.ink == Some(sign::Color::Green));
+        assert!(Arc::ptr_eq(&saved, &state.drafts.current().unwrap()));
+
+        let path = temp.path().join("export.pdf");
+        std::fs::write(&path, b"existing file").unwrap();
+        assert!(sign::export(
+            &source.file,
+            &source.path,
+            &path,
+            &source.info,
+            &saved.boxes,
+            &saved.signatures,
+            &control,
+            |_| {}
+        )
+        .is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), b"existing file");
+        let cancelled = temp.path().join("cancelled.pdf");
+        let interrupted = Control::default();
+        let error = sign::export(
+            &source.file,
+            &source.path,
+            &cancelled,
+            &source.info,
+            &saved.boxes,
+            &saved.signatures,
+            &interrupted,
+            |stage| {
+                if stage == "Publishing edited PDF…" {
+                    interrupted.cancel();
+                }
+            },
+        )
+        .unwrap_err();
+        assert_eq!(error, crate::process::CANCELLED);
+        assert!(!cancelled.exists());
+        assert!(Arc::ptr_eq(&saved, &state.drafts.current().unwrap()));
+
+        // A queued job still owns its source and annotation data after removal.
+        let work = Work {
+            ticket: 7,
+            path: temp.path().join("queued.pdf"),
+            draft: saved.clone(),
+        };
+        state.drafts.clear();
+        assert!(state.drafts.current().is_none());
+        state.drafts.stage(
+            source.clone(),
+            vec![sign::tests::textbox(1, 35.0, 30.0, "A newer draft")],
+            Vec::new(),
+        );
+        assert!(sign::export(
+            &work.draft.source.file,
+            &work.draft.source.path,
+            &work.path,
+            &work.draft.source.info,
+            &work.draft.boxes,
+            &work.draft.signatures,
+            &control,
+            |_| {}
+        )
+        .is_ok());
+        state.drafts.on_published(&work.draft);
+        let newer = state.drafts.current().unwrap();
+        assert!(!Arc::ptr_eq(&work.draft, &newer));
+        state.drafts.on_published(&newer);
+        assert!(state.drafts.current().is_none());
+
+        state
+            .drafts
+            .stage(source.clone(), Vec::new(), saved.signatures.clone());
+        assert!(state.drafts.current().is_some());
+        state.drafts.stage(source, Vec::new(), Vec::new());
+        assert!(state.drafts.current().is_none());
+    }
+}

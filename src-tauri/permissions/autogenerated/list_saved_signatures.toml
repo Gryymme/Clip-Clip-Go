@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-list-saved-signatures"
+description = "Enables the list_saved_signatures command without any pre-configured scope."
+commands.allow = ["list_saved_signatures"]
+
+[[permission]]
+identifier = "deny-list-saved-signatures"
+description = "Denies the list_saved_signatures command without any pre-configured scope."
+commands.deny = ["list_saved_signatures"]

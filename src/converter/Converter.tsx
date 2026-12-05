@@ -38,7 +38,7 @@ export default function Converter({ state, dispatch, busy, conversion: c }: {
     <section className="workflow-section" aria-labelledby="input-heading">
       <h2 id="input-heading">Selected file</h2>
       <DropSelection multiple={false} locked={locked || inspecting || selecting} onDrop={selectFile} onError={message=>{if(locked||selecting||busy.current||inspecting)return;dispatch({type:'start'});dispatch({type:'failed',message});}}>
-      {file ? <FileSummary file={file} conversion={c} actions={<>{chooseButton}<button className="button button-quiet button-destructive" type="button" disabled={locked || inspecting || selecting} onClick={removeFile}>Remove</button></>} />
+      {file ? <FileSummary file={file} conversion={c} actions={<>{chooseButton}<button className="button button-secondary button-destructive button-file-remove" type="button" disabled={locked || inspecting || selecting} onClick={removeFile}>Remove</button></>} />
         : <EmptySelectionCard title="Choose a file to convert" description="Drop one file here, or choose video, audio, an image, text or PDF." actions={chooseButton} />}
       </DropSelection>
       <p className="sr-only" role="status">{selecting ? 'Waiting for the native file dialog.' : state.notice}</p>

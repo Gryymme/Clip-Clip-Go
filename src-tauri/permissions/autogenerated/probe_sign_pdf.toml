@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-probe-sign-pdf"
+description = "Enables the probe_sign_pdf command without any pre-configured scope."
+commands.allow = ["probe_sign_pdf"]
+
+[[permission]]
+identifier = "deny-probe-sign-pdf"
+description = "Denies the probe_sign_pdf command without any pre-configured scope."
+commands.deny = ["probe_sign_pdf"]

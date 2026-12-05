@@ -26,7 +26,7 @@ export default function ImagesToPdf({ conversion: c, selecting }: { conversion: 
         <div className="image-pdf-actions" role="group" aria-label={`Page ${index+1}: ${file.name}`}>
           <button type="button" className="button button-quiet" disabled={locked || index === 0} onClick={() => c.moveImage(index,-1)}>Move up</button>
           <button type="button" className="button button-quiet" disabled={locked || index === c.images.length-1} onClick={() => c.moveImage(index,1)}>Move down</button>
-          <button type="button" className="button button-quiet button-destructive" id={`image-remove-${index}`} disabled={locked} onClick={() => remove(index)}>Remove</button>
+          <button type="button" className="button button-secondary button-destructive button-file-remove" id={`image-remove-${index}`} disabled={locked} onClick={() => remove(index)}>Remove</button>
         </div>} />
       </li>)}</ol>
     </section>

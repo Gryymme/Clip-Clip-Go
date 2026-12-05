@@ -15,11 +15,13 @@ import {bytes} from '../downloader/model';
 
 function QueueBitmap({image}:{image:ImageBitmap}){const node=useRef<HTMLCanvasElement>(null);useEffect(()=>{node.current?.getContext('2d')?.drawImage(image,0,0,image.width,image.height);},[image]);return <figure className="file-preview"><canvas ref={node} width={image.width} height={image.height} aria-label="Submitted source thumbnail" style={{width:'100%',height:'100%',objectFit:'cover',objectPosition:'center',borderRadius:'inherit'}}/></figure>;}
 function JobThumbnail({entry}:{entry:QueueEntry}) {
+  const previewAllowed = entry.type !== 'Sign PDF';
   const [revision,setRevision]=useState(0);
   useEffect(()=>{const ready=(event:Event)=>{if((event as CustomEvent).detail===entry.id)setRevision(n=>n+1);};window.addEventListener('history-preview-ready',ready);return()=>window.removeEventListener('history-preview-ready',ready);},[entry.id]);
   const [failed,setFailed]=useState(false),[output,setOutput]=useState<PreviewState>();
-  useEffect(()=>{let active=true;setOutput(undefined);setFailed(false);if(entry.historyThumbnailId||entry.historyOutput)void historyThumbnail(entry.historyThumbnailId??entry.id,entry.historyOutput??'').then(image=>{if(active&&image)setOutput({status:'ready',path:entry.historyOutput!,image});});return ()=>{active=false;};},[entry.id,entry.historyOutput,entry.historyThumbnailId,revision]);
-  const retained=entry.historyThumbnailId||entry.historyOutput?retainedHistoryBitmap(entry.id):undefined;
+  useEffect(()=>{let active=true;setOutput(undefined);setFailed(false);if(previewAllowed&&(entry.historyThumbnailId||entry.historyOutput))void historyThumbnail(entry.historyThumbnailId??entry.id,entry.historyOutput??'').then(image=>{if(active&&image)setOutput({status:'ready',path:entry.historyOutput!,image});});return ()=>{active=false;};},[entry.id,entry.historyOutput,entry.historyThumbnailId,revision,previewAllowed]);
+  const retained=previewAllowed&&(entry.historyThumbnailId||entry.historyOutput)?retainedHistoryBitmap(entry.id):undefined;
+  if (!previewAllowed) return <figure className="file-preview" aria-label="Sign PDF file"><Icon name="document" /></figure>;
   if(retained)return <QueueBitmap image={retained}/>;
   if(output) return <div className="queue-thumbnail-wrap" title={entry.historyOutput}><Thumbnail file={{category:entry.thumbnail?.category??'document'}} state={failed?{status:'fallback',path:''}:output} onError={()=>setFailed(true)}/></div>;
   const bitmap=entry.thumbnail?.bitmapKey?queueBitmap(entry.thumbnail.bitmapKey):undefined;
@@ -43,7 +45,7 @@ export function QueueView({entries, cancel, move, remove, clear, open, actionErr
     {support}
     {!historyMode && <p className="field-help numeric-value" role="status">{running.toLocaleString()} processing · {waiting.length.toLocaleString()} waiting · {entries.filter(e => finished(e.status)).length.toLocaleString()} finished</p>}
     {actionError && <p className="selection-error" role="alert">{actionError}</p>}
-    {!entries.length ? <div className="empty-image-list"><h2>{emptyTitle??(historyMode?'No matching saved jobs':'No jobs in this session')}</h2>{!historyMode&&<p>Configure a task in Converter, Images to PDF, Merge PDF or Downloader, then use its primary action.</p>}</div>
+    {!entries.length ? <div className="empty-image-list"><h2>{emptyTitle??(historyMode?'No matching saved jobs':'No jobs in this session')}</h2>{!historyMode&&<p>Use a tool’s primary action to add a job to the queue.</p>}</div>
       : <ol className="queue-list" start={currentPage * pageSize + 1}>{entries.slice(currentPage * pageSize, (currentPage + 1) * pageSize).map(entry => {
         if(historyMode)return <HistoryCard key={entry.id} entry={entry} thumbnail={<JobThumbnail entry={entry}/>} open={open} remove={remove}/>;
         const active = entry.status === 'running' || entry.status === 'cancelling', index = waiting.findIndex(e => e.id === entry.id);

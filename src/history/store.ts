@@ -1,6 +1,7 @@
 import {pruneHistoryPreviews,historyPreviewDrain} from './retainPreview.ts';
 import {invoke,isTauri} from '@tauri-apps/api/core';
 import {useSyncExternalStore} from 'react';
+import {afterMainCommit} from '../mainStartup.ts';
 import type {HistoryRecord} from './model';
 import {savedTitle} from './title.ts';
 export interface HistoryState {records:HistoryRecord[];enabled:boolean;loading:boolean;error?:string}
@@ -19,5 +20,5 @@ export class HistoryStore {
  }
 }
 export const history=new HistoryStore(change=>invoke('history_change',{change}));
-if(isTauri())void history.change({action:'load'});
+if(isTauri())afterMainCommit(() => { void history.change({action:'load'}); });
 export const useHistory=()=>useSyncExternalStore(history.subscribe,history.getSnapshot,history.getSnapshot);

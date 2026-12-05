@@ -24,7 +24,7 @@ export default function MergePdf({conversion:c,selecting}:{conversion:Conversion
           <FileCard file={{...file,format:'pdf',category:'document'}} preview={{status:'idle',path:file.path}} onPreviewError={()=>{}} facts={<><span>PDF</span><span>{readableSize(file.sizeBytes)}</span>{file.pages!=null && <span>{file.pages.toLocaleString()} {file.pages===1?'page':'pages'}</span>}</>} actions={<div className="image-pdf-actions" role="group" aria-label={`File ${index+1}: ${file.name}`}>
             <button type="button" className="button button-quiet" disabled={locked || index===0} onClick={()=>c.moveMergeFile(index,-1)}>Move up</button>
             <button type="button" className="button button-quiet" disabled={locked || index===c.mergeFiles.length-1} onClick={()=>c.moveMergeFile(index,1)}>Move down</button>
-            <button type="button" id={`pdf-remove-${index}`} className="button button-quiet button-destructive" disabled={locked} onClick={()=>remove(index)}>Remove</button>
+            <button type="button" id={`pdf-remove-${index}`} className="button button-secondary button-destructive button-file-remove" disabled={locked} onClick={()=>remove(index)}>Remove</button>
           </div>} />
           {file.issue && <p className="selection-error" role="alert" dir="auto">{file.name}: {displayPathText(file.issue)} Remove this file or choose a supported copy.</p>}
         </li>)}
