@@ -78,7 +78,8 @@
   font-size: var(--text-small);
 }
 .signature-weight-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 2px; }
-.signature-weight output { min-width: 6ch; text-align: center; font-variant-numeric: tabular-nums; }
+
+.signature-weight output { min-width: 3ch; text-align: center; font-variant-numeric: tabular-nums; }
 .signature-placement-help .button { font-size: var(--text-small); white-space: normal; }
 
 .sign-text-grip {
@@ -145,7 +146,7 @@
   overscroll-behavior: contain;
 }
 .signature-dialog-body > [role="tabpanel"] {
-  --signature-canvas-height: clamp(76px, calc(100cqh - 92px), calc((100cqi - 2px) * 220 / 640 + 26px));
+  --signature-canvas-height: clamp(64px, calc(100cqh - 112px), 13rem);
 }
 @media (max-height: 480px) {
   .signature-create { gap: var(--space-2); }
@@ -202,10 +203,23 @@
 .signature-tabs button[aria-selected="true"] { font-weight: var(--weight-heading); }
 .signature-tabs button:disabled { opacity: .65; cursor: default; }
 .signature-create .icon { width: 1rem; height: 1rem; flex: none; }
-.signature-draw-panel {
-  display: grid;
+.signature-method-box {
+  --signature-inset: 10px;
+  --signature-row-gap: var(--space-2);
+  padding: var(--signature-inset);
+  border: 1px dashed var(--color-control-border);
+  border-radius: var(--radius-surface);
+  background: var(--color-surface);
   container-type: inline-size;
-  gap: var(--space-2);
+}
+.signature-draw-panel, .signature-upload-box {
+  display: grid;
+  grid-template-rows: 32px var(--signature-canvas-height) 40px;
+  gap: var(--signature-row-gap);
+}
+@media (max-height: 480px) {
+  .signature-dialog-body > [role="tabpanel"] { --signature-canvas-height: clamp(64px, calc(100cqh - 98px), 13rem); }
+  .signature-method-box { --signature-inset: 8px; --signature-row-gap: var(--space-1); }
 }
 .signature-draw-style {
   display: flex;
@@ -224,11 +238,16 @@
   margin-inline-start: auto;
 }
 .signature-draw-weight input { min-width: 0; width: 100%; margin: 0; accent-color: var(--color-accent); }
-.signature-width-sample { width: 48px; height: 24px; background: #737373; border-radius: 4px; }
+.signature-width-sample { width: 48px; height: 24px; }
+.signature-width-sample [data-black-sample="true"] { color: light-dark(#000, #fff); stroke: currentColor; }
 .signature-width-sample path {
   stroke-width: calc(var(--sample-width) * min((100cqi - 2px) / 640, (var(--signature-canvas-height) - 26px) / 220));
 }
 .signature-colors .sign-tool-button { min-width: 34px; min-height: 32px; }
+.signature-original-color { font-size: var(--text-small); white-space: nowrap; }
+@media (max-width: 640px) {
+  .signature-upload-box .signature-draw-weight { flex-basis: 9rem; }
+}
 .signature-pad, .signature-upload-area {
   box-sizing: border-box;
   inline-size: 100%;
@@ -243,7 +262,6 @@
   background: #f3f3f3;
   color: #315e9b;
 }
-.signature-pad[data-white-ink="true"] { background: #848484; color: #131d2b; }
 .signature-pad svg {
   position: relative;
   display: block;
@@ -272,14 +290,13 @@
 .signature-draw-actions button:first-child .icon,
 .signature-draw-actions button:nth-child(2) .icon { translate: 0 1px; }
 .signature-upload-area {
+  grid-row: 1 / -1;
+  block-size: 100%;
   display: grid;
   grid-template: minmax(0, 1fr) / minmax(0, 1fr);
   place-items: center;
-  padding: var(--space-1);
-  border: 1px dashed var(--color-control-border);
-  background: var(--color-surface);
 }
-.signature-upload-area[data-drag-over="true"] {
+.signature-upload-box[data-drag-over="true"] {
   border-color: var(--color-focus);
   background: var(--color-accent-surface);
 }
@@ -292,13 +309,15 @@
 .signature-upload-prompt p { max-inline-size: 44ch; margin: 0; line-height: 1.35; }
 .signature-upload-preview {
   display: block;
+  min-height: 0;
   inline-size: 100%;
   block-size: 100%;
   object-fit: contain;
   border-radius: var(--radius-control);
-  background: repeating-conic-gradient(#dedede 0% 25%, #fff 0% 50%) 50% / 14px 14px;
+  background: #fff;
 }
 .signature-sensitivity {
+  white-space: nowrap;
   display: flex;
   align-items: center;
   gap: var(--space-1);
@@ -316,7 +335,7 @@
   font: inherit;
 }
 .signature-removal-help { margin: 0; }
-.signature-removal-help dt { font-weight: var(--weight-heading); }
+.signature-removal-help strong { font-weight: var(--weight-bold); }
 .signature-removal-help dd { margin: var(--space-1) 0 var(--space-3); }
 .signature-removal-help dd:last-child { margin-block-end: 0; }
 .signature-create-actions {
@@ -363,7 +382,7 @@
   border-color: var(--color-focus);
   background: var(--color-accent-surface);
 }
-.signature-saved-card span {
+.signature-saved-preview {
   display: grid;
   place-items: center;
   height: 70px;
@@ -374,21 +393,60 @@
 .signature-saved-card img { max-width: 100%; max-height: 62px; object-fit: contain; }
 .signature-saved-card:disabled { opacity: .65; cursor: default; }
 .signature-saved-card:focus-visible { outline: 2px solid var(--color-focus); outline-offset: -2px; }
-.signature-saved-delete {
+.signature-saved-name, .signature-saved-name-input {
+  min-inline-size: 0;
+  font: inherit;
+  line-height: 1.6;
+}
+.signature-saved-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.signature-saved-item[data-editing="true"] .signature-saved-name { visibility: hidden; }
+.signature-saved-item[data-editing="true"] > button.signature-saved-card:is(:enabled,:disabled) {
+  transition: none;
+  transform: none;
+}
+.signature-saved-name-editor {
+  position: absolute;
+  --name-inset: calc(var(--space-2) + 1px);
+  inset-inline: var(--name-inset);
+  inset-block-end: var(--name-inset);
+}
+.signature-saved-name-input {
+  display: block;
+  box-sizing: border-box;
+  inline-size: 100%;
+  max-inline-size: 100%;
+  block-size: calc(1.6 * var(--text-description));
+  min-height: 0;
+  padding: 0 var(--space-1);
+  border: 0;
+  border-radius: 3px;
+  background: var(--color-background);
+  color: var(--color-text);
+  font-size: var(--text-description);
+  outline: 1px solid var(--color-control-border);
+  outline-offset: -1px;
+}
+.signature-saved-name-input:focus-visible { outline: 2px solid var(--color-focus); outline-offset: -2px; }
+.signature-saved-actions {
   position: absolute;
   z-index: 1;
-  inset: var(--space-2) var(--space-2) auto auto;
-  min-inline-size: 32px;
-  min-block-size: 32px;
+  inset: calc(var(--space-2) + 1px) calc(var(--space-2) + 1px) auto auto;
+  display: flex;
+  gap: var(--space-1);
+}
+.signature-saved-actions > .sign-tool-button {
+  inline-size: 28px;
+  block-size: 28px;
+  padding: 0;
   border-color: var(--color-control-border);
   background: var(--color-surface);
 }
 @media (hover: hover) and (pointer: fine) {
-  .signature-saved-delete { opacity: 0; pointer-events: none; }
-  .signature-saved-item:is(:hover, :focus-within) .signature-saved-delete { opacity: 1; pointer-events: auto; }
+  .signature-saved-actions { opacity: 0; pointer-events: none; }
+  .signature-saved-item:is(:hover, :focus-within, [data-editing="true"]) .signature-saved-actions { opacity: 1; pointer-events: auto; }
 }
 @media (any-pointer: coarse) {
-  .signature-saved-delete { opacity: 1; pointer-events: auto; }
+  .signature-saved-actions { opacity: 1; pointer-events: auto; }
 }
 .signature-saved-message {
   margin-block: var(--space-2);

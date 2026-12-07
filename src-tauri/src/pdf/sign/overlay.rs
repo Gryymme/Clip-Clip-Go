@@ -63,7 +63,7 @@ pub(super) fn build(
     for sig in signatures {
         let page = usize::from(sig.placement.page);
         let (output, _) = content.entry(page).or_default();
-        if let signature::Original::Image(image) = sig.original.as_ref() {
+        if let signature::Original::Image(image, _) = sig.original.as_ref() {
             let key = (
                 sig.placement.asset_id,
                 sig.placement.weight,
@@ -354,7 +354,7 @@ fn add_ink(output: &mut String, info: &DocumentInfo, sig: &signature::Placed) ->
         cy - (ry * width + dy * height) / 2.0,
     );
     match sig.original.as_ref() {
-        signature::Original::Image(_) => {
+        signature::Original::Image(..) => {
             let (x, y) = (left + dx * height, top + dy * height);
             let [a, b, c, d] = [rx * width, ry * width, -dx * height, -dy * height];
             writeln!(
@@ -365,12 +365,15 @@ fn add_ink(output: &mut String, info: &DocumentInfo, sig: &signature::Placed) ->
             .unwrap();
         }
         signature::Original::Draw {
-            origin, strokes, ..
+            origin,
+            strokes,
+            fixed_weight,
+            ..
         } => {
             let (x, y) = (left, top);
             let scale = p.width / asset.width;
             let [a, b, c, d] = [rx * scale, ry * scale, dx * scale, dy * scale];
-            let radius = signature::radius(p.weight, asset.width)?;
+            let radius = signature::draw_radius(p.weight, asset.width, *fixed_weight)?;
             let line = radius * 2.0;
             writeln!(
                 output,
@@ -378,7 +381,7 @@ fn add_ink(output: &mut String, info: &DocumentInfo, sig: &signature::Placed) ->
             )
             .unwrap();
             for stroke in strokes {
-                let color = stroke.color.pdf();
+                let color = p.ink.unwrap_or(stroke.color).pdf();
                 let [r, g, b] =
                     [color.red(), color.green(), color.blue()].map(|v| f32::from(v) / 255.0);
                 let first = stroke.points[0];

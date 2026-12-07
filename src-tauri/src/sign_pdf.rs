@@ -67,15 +67,12 @@ impl DraftSlot {
         signatures: Vec<Placed>,
         drawings: Vec<PageStroke>,
     ) {
-        *self.0.lock().unwrap() =
-            (!boxes.is_empty() || !signatures.is_empty() || !drawings.is_empty()).then(|| {
-                Arc::new(Draft {
-                    source,
-                    boxes,
-                    signatures,
-                    drawings,
-                })
-            });
+        *self.0.lock().unwrap() = Some(Arc::new(Draft {
+            source,
+            boxes,
+            signatures,
+            drawings,
+        }));
     }
 
     fn clear(&self) {
@@ -638,7 +635,7 @@ mod tests {
         for x in 12..80 {
             pixels.put_pixel(x, 16, image::Rgba([120, 25, 60, 180]));
         }
-        let original = Arc::new(signature::Original::Image(pixels));
+        let original = Arc::new(signature::Original::Image(pixels, None));
         let ink = Placed {
             placement: Placement {
                 asset_id: 3,
@@ -737,11 +734,40 @@ mod tests {
         assert!(!cancelled.exists());
         assert!(Arc::ptr_eq(&saved, &state.drafts.current().unwrap()));
 
+        // Stage the same reset payload the editor sends, then reopen it for export.
+        let mut reset_text = serde_json::to_value(&saved.boxes[0]).unwrap();
+        reset_text["color"] = serde_json::json!("black");
+        reset_text["sizePx"] = serde_json::json!(16.0);
+        let mut reset_ink = saved.signatures[0].clone();
+        reset_ink.placement.weight = 0;
+        reset_ink.placement.angle = 0.0;
+        reset_ink.placement.ink = Some(sign::Color::Black);
+        state.drafts.stage(
+            source.clone(),
+            vec![serde_json::from_value(reset_text.clone()).unwrap()],
+            vec![reset_ink],
+            saved.drawings.clone(),
+        );
+        let reset_draft = state.drafts.current().unwrap();
+        let reopened = signatures::Assets::reopen(&reset_draft.signatures)
+            .snapshot(vec![reset_draft.signatures[0].placement.clone()])
+            .unwrap();
+        let p = &reopened[0].placement;
+        assert_eq!(
+            (p.weight, p.angle, p.x, p.y, p.width),
+            (0, 0.0, 15.0, 44.0, 90.0)
+        );
+        assert!(p.ink == Some(sign::Color::Black));
+        assert_eq!(
+            serde_json::to_value(&reset_draft.boxes[0]).unwrap(),
+            reset_text
+        );
+
         // A queued job still owns its source and annotation data after removal.
         let work = Work {
             ticket: 7,
             path: temp.path().join("queued.pdf"),
-            draft: saved.clone(),
+            draft: reset_draft,
         };
         state.drafts.clear();
         assert!(state.drafts.current().is_none());
@@ -778,7 +804,54 @@ mod tests {
         assert!(state.drafts.current().is_some());
         state
             .drafts
-            .stage(source, Vec::new(), Vec::new(), Vec::new());
-        assert!(state.drafts.current().is_none());
+            .stage(source.clone(), saved.boxes.clone(), Vec::new(), Vec::new());
+        let partial = state.drafts.current().unwrap();
+        let mixed_path = temp.path().join("only-text-remains.pdf");
+        sign::export(
+            &source.file,
+            &source.path,
+            &mixed_path,
+            &source.info,
+            &partial.boxes,
+            &partial.signatures,
+            &partial.drawings,
+            &control,
+            |_| {},
+        )
+        .unwrap();
+        let mixed = sign::open_source(&mixed_path).unwrap();
+        for page in 0..=2 {
+            let old = sign::render(&source.file, page, 640, false, &control)
+                .unwrap()
+                .url;
+            let new = sign::render(&mixed, page, 640, false, &control)
+                .unwrap()
+                .url;
+            assert_eq!(old == new, page != 0, "unexpected overlay on page {page}");
+        }
+        state
+            .drafts
+            .stage(source.clone(), Vec::new(), Vec::new(), Vec::new());
+        let erased = state.drafts.current().unwrap();
+        assert!(
+            erased.boxes.is_empty() && erased.signatures.is_empty() && erased.drawings.is_empty()
+        );
+        let cleared = temp.path().join("all-overlays-erased.pdf");
+        sign::export(
+            &source.file,
+            &source.path,
+            &cleared,
+            &source.info,
+            &erased.boxes,
+            &erased.signatures,
+            &erased.drawings,
+            &control,
+            |_| {},
+        )
+        .unwrap();
+        assert_eq!(
+            std::fs::read(cleared).unwrap(),
+            std::fs::read(&source.path).unwrap()
+        );
     }
 }

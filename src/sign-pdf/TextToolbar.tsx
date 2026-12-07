@@ -1,7 +1,8 @@
 
-import {useRef, useState, type PointerEvent, type RefObject} from 'react';
+import {useRef, useState, type RefObject} from 'react';
 import Icon from '../components/Icon';
-import {clamp, colors, type Color, type TextBox} from './model';
+import {clamp, resetTextStyle, type TextBox} from './model';
+import {AnnotationColorButton, AnnotationColors, retainCaret} from './AnnotationColor';
 import {useAnchoredToolbar} from './useAnchoredToolbar';
 
 interface Props {
@@ -12,9 +13,7 @@ interface Props {
   disabled: boolean;
 }
 
-const retainCaret = (event:PointerEvent<HTMLButtonElement>) => {
-  if (event.button === 0) event.preventDefault();
-};
+
 
 export default function TextToolbar({box, scroll, change, remove, disabled}:Props) {
   const toolbar = useRef<HTMLDivElement>(null);
@@ -22,7 +21,7 @@ export default function TextToolbar({box, scroll, change, remove, disabled}:Prop
 
   useAnchoredToolbar(toolbar, scroll, 'sign-textbox-' + box.id);
 
-  const swatches = Object.keys(colors) as Color[];
+
   return <div ref={toolbar} className="sign-text-toolbar" role="group" aria-label="Textbox formatting"
     onKeyDown={event => {
       if (event.key !== 'Escape') return;
@@ -31,11 +30,8 @@ export default function TextToolbar({box, scroll, change, remove, disabled}:Prop
       document.getElementById('sign-input-' + box.id)?.focus({preventScroll:true});
     }}>
     <div className="sign-toolbar-row">
-      <button type="button" className="sign-tool-button" aria-label="Text color" title="Text color" aria-expanded={panel === 'color'}
-        disabled={disabled} onPointerDown={retainCaret} onClick={() => setPanel(panel === 'color' ? null : 'color')}>
-        <span className="sign-color-sample" style={{backgroundColor:colors[box.color]}} />
-        <Icon name="chevron" />
-      </button>
+      <AnnotationColorButton label="Text color" color={box.color} expanded={panel === 'color'} disabled={disabled}
+        toggle={() => setPanel(panel === 'color' ? null : 'color')} />
       <div className="sign-tool-group" role="group" aria-label="Font size at 100 percent zoom">
         <button type="button" className="sign-tool-button" aria-label="Decrease font size" title="Decrease font size" disabled={disabled || box.sizePx <= 6}
           onPointerDown={retainCaret} onClick={() => change({sizePx:box.sizePx - 1})}>−</button>
@@ -49,19 +45,16 @@ export default function TextToolbar({box, scroll, change, remove, disabled}:Prop
         disabled={disabled} onPointerDown={retainCaret} onClick={() => change({italic:!box.italic})}><Icon name="italic" /></button>
       <button type="button" className="sign-tool-button" aria-label="Text spacing" title="Text spacing" aria-expanded={panel === 'spacing'}
         disabled={disabled} onPointerDown={retainCaret} onClick={() => setPanel(panel === 'spacing' ? null : 'spacing')}><Icon name="spacing" /></button>
+      <button type="button" className="sign-tool-button" aria-label="Reset text style" title="Reset text style"
+        disabled={disabled} onPointerDown={retainCaret} onClick={() => change(resetTextStyle())}><Icon name="reset" /></button>
       <button type="button" className="sign-tool-button sign-delete" aria-label="Delete textbox" title="Delete textbox"
         disabled={disabled} onPointerDown={retainCaret} onClick={remove}><Icon name="trash" /></button>
     </div>
-    {panel === 'color' && <div className="sign-toolbar-panel" role="group" aria-label="Text colors">
-      {swatches.map(color => <button type="button" key={color} className="sign-tool-button" aria-pressed={box.color === color}
-        aria-label={color[0].toUpperCase() + color.slice(1)} title={color} disabled={disabled}
-        onPointerDown={retainCaret} onClick={() => change({color})}>
-        <span className="sign-color-sample" style={{backgroundColor:colors[color]}} />
-      </button>)}
-    </div>}
+    {panel === 'color' && <AnnotationColors label="Text colors" color={box.color} disabled={disabled}
+      choose={color => change({color})} />}
     {panel === 'spacing' && <div className="sign-toolbar-panel sign-spacing-panel">
       <div className="sign-tool-group" role="group" aria-label="Character spacing">
-        <span>Character</span>
+        <span>Character:</span>
         <button type="button" className="sign-tool-button" aria-label="Decrease character spacing" disabled={disabled || box.spacingPx <= 0}
           onPointerDown={retainCaret} onClick={() => change({spacingPx:clamp(box.spacingPx - 0.25, 0, 2)})}>−</button>
         <output aria-label="Character spacing">{box.spacingPx} px</output>
@@ -69,7 +62,7 @@ export default function TextToolbar({box, scroll, change, remove, disabled}:Prop
           onPointerDown={retainCaret} onClick={() => change({spacingPx:clamp(box.spacingPx + 0.25, 0, 2)})}>+</button>
       </div>
       <div className="sign-tool-group" role="group" aria-label="Line spacing">
-        <span>Line</span>
+        <span>Line:</span>
         <button type="button" className="sign-tool-button" aria-label="Decrease line spacing" disabled={disabled || box.lineSpacing <= 1}
           onPointerDown={retainCaret} onClick={() => change({lineSpacing:clamp(Math.round(box.lineSpacing * 10 - 1) / 10, 1, 2.5)})}>−</button>
         <output aria-label="Line spacing">{box.lineSpacing.toFixed(1)}×</output>

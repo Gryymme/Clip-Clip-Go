@@ -17,7 +17,11 @@ function materialize({stroke,snap,limit}:Gesture):PageStroke | undefined {
 }
 const defaultInk:InkColor = {hue:215,saturation:0.73,value:0.85};
 
-export function usePdfDrawing(initial:PageStroke[]) {
+type ExternalHistory = {
+  strokes:PageStroke[]; add:(stroke:PageStroke)=>void; edit:(action:'undo'|'redo')=>void; canUndo:boolean; canRedo:boolean;
+};
+
+export function usePdfDrawing(initial:PageStroke[], external?:ExternalHistory) {
   const [history,setHistory] = useState(() => ({strokes:initial,redo:[] as PageStroke[]}));
   const [brush,setBrush] = useState<Brush>('marker');
   const [sizes,setSizes] = useState({marker:brushes.marker.initial as number,pen:brushes.pen.initial as number,
@@ -31,8 +35,9 @@ export function usePdfDrawing(initial:PageStroke[]) {
   const frame = useRef(0);
   useEffect(() => () => cancelAnimationFrame(frame.current), []);
   const thickness = sizes[brush];
-  const limit = history.strokes.length >= maxDrawingStrokes ? 0 : Math.min(maxPointsPerStroke,
-    maxDrawingPoints - history.strokes.reduce((total,stroke) => total + stroke.points.length,0));
+  const strokes = external?.strokes ?? history.strokes;
+  const limit = strokes.length >= maxDrawingStrokes ? 0 : Math.min(maxPointsPerStroke,
+    maxDrawingPoints - strokes.reduce((total,stroke) => total + stroke.points.length,0));
 
   function begin(event:DrawPointer, page:number, size:PageSize, lines:TextLine[]) {
     event.stopPropagation();
@@ -82,16 +87,23 @@ export function usePdfDrawing(initial:PageStroke[]) {
     setIsDrawing(false);
     if (commit) {
       const stroke = materialize(current);
-      if (stroke) setHistory(value => drawingHistory(value,stroke));
+      if (stroke) {
+        if (external) external.add(stroke);
+        else setHistory(value => drawingHistory(value,stroke));
+      }
     }
   }
 
   return {
-    strokes:history.strokes, live, recording:active, isDrawing, limit,
+    strokes, live, recording:active, isDrawing, limit, combinedHistory:Boolean(external),
     highlightColor,setHighlightColor,textOnly,setTextOnly,
     brush,setBrush,ink,setInk,thickness, setThickness:(thickness:number) => setSizes(value => ({...value,[brush]:thickness})),
-    canUndo:history.strokes.length > 0, canRedo:history.redo.length > 0,
-    edit:(action:'undo' | 'redo') => { if (!active.current) setHistory(value => drawingHistory(value,action)); },
+    canUndo:external?.canUndo ?? history.strokes.length > 0, canRedo:external?.canRedo ?? history.redo.length > 0,
+    edit:(action:'undo' | 'redo') => {
+      if (active.current) return;
+      if (external) external.edit(action);
+      else setHistory(value => drawingHistory(value,action));
+    },
     begin,sample,finish,
   };
 }
@@ -175,13 +187,20 @@ export function PdfDrawingControls({draw,disabled}:{draw:ReturnType<typeof usePd
         onChange={event => draw.setTextOnly(event.currentTarget.checked)} />
       <span className="switch-track" aria-hidden="true" />
     </label>}
-    <div className="pdf-draw-history">
-      <button type="button" className="sign-tool-button" title="Undo drawing (Ctrl+Z)" disabled={disabled || !draw.canUndo}
-        onClick={() => draw.edit('undo')}><Icon name="undo" />Undo</button>
-      <button type="button" className="sign-tool-button" title="Redo drawing (Ctrl+Shift+Z)" disabled={disabled || !draw.canRedo}
-        onClick={() => draw.edit('redo')}><Icon name="redo" />Redo</button>
-    </div>
+    <AnnotationHistoryControls draw={draw} disabled={disabled} drawingOnly={!draw.combinedHistory} />
     {draw.limit <= 0 && <p role="status" className="field-help">Drawing limit reached. Undo a stroke to add more.</p>}
+  </div>;
+}
+
+export function AnnotationHistoryControls({draw,disabled,drawingOnly=false}:{
+  draw:ReturnType<typeof usePdfDrawing>; disabled:boolean; drawingOnly?:boolean;
+}) {
+  const target = drawingOnly ? 'drawing' : 'annotation edit';
+  return <div className="pdf-draw-history">
+    <button type="button" className="sign-tool-button" title={'Undo ' + target + ' (Ctrl+Z)'}
+      disabled={disabled || !draw.canUndo} onClick={() => draw.edit('undo')}><Icon name="undo" />Undo</button>
+    <button type="button" className="sign-tool-button" title={'Redo ' + target + ' (Ctrl+Shift+Z)'}
+      disabled={disabled || !draw.canRedo} onClick={() => draw.edit('redo')}><Icon name="redo" />Redo</button>
   </div>;
 }
 

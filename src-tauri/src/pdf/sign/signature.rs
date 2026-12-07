@@ -15,6 +15,7 @@ use std::{
 pub const MAX_WEIGHT: i8 = 8;
 const WEIGHT_STEP: f32 = 0.0005;
 const BASE_RADIUS: f32 = 1.65;
+const DRAW_WEIGHT_WIDTH: f32 = 652.0;
 pub const MAX_SIGNATURES: usize = 8;
 const MAX_SIDE: u32 = 2048;
 const MAX_PIXELS: u64 = 1_000_000;
@@ -41,8 +42,9 @@ pub enum Original {
         width: f32,
         height: f32,
         strokes: Vec<Stroke>,
+        fixed_weight: bool,
     },
-    Image(RgbaImage),
+    Image(RgbaImage, Option<Color>),
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -75,32 +77,45 @@ pub struct AssetInfo {
     pub height: f32,
     pub is_image: bool,
     pub initial_weight: i8,
+    pub initial_ink: Option<Color>,
 }
 
 impl Original {
     pub fn info(&self, id: u32) -> AssetInfo {
         let (width, height) = match self {
             Self::Draw { width, height, .. } => (*width, *height),
-            Self::Image(image) => (image.width() as f32, image.height() as f32),
+            Self::Image(image, _) => (image.width() as f32, image.height() as f32),
         };
         AssetInfo {
             id,
             width,
             height,
-            is_image: matches!(self, Self::Image(_)),
+            is_image: matches!(self, Self::Image(..)),
             initial_weight: 0,
+            initial_ink: match self {
+                Self::Image(_, ink) => *ink,
+                Self::Draw { strokes, .. } => strokes
+                    .first()
+                    .map(|stroke| stroke.color)
+                    .filter(|&color| strokes.iter().all(|stroke| stroke.color == color)),
+            },
         }
     }
 
     pub fn write_record(&self, output: &mut Vec<u8>) -> Result<()> {
         match self {
-            Self::Draw { strokes, .. } => {
-                output.push(0);
+            Self::Draw {
+                strokes,
+                fixed_weight,
+                ..
+            } => {
+                output.push(if *fixed_weight { 2 } else { 0 });
                 serde_json::to_writer(output, strokes)
                     .map_err(|_| "Could not encode drawing.".into())
             }
-            Self::Image(image) => {
-                output.push(1);
+            Self::Image(image, ink) => {
+                output.push(3);
+                output.push(ink.map_or(0, |color| color as u8 + 1));
                 output.extend_from_slice(&image.width().to_le_bytes());
                 output.extend_from_slice(&image.height().to_le_bytes());
                 output.extend_from_slice(image.as_raw());
@@ -112,10 +127,37 @@ impl Original {
     pub fn read_record(data: &[u8]) -> Result<Self> {
         let invalid = "Invalid saved signature data.";
         match data.split_first() {
-            Some((0, strokes)) if strokes.len() <= 256 * 1024 => {
-                drawing(serde_json::from_slice(strokes).map_err(|_| invalid)?)
+            Some((&tag @ (0 | 2), strokes)) if strokes.len() <= 256 * 1024 => {
+                draw_with_weight_basis(
+                    serde_json::from_slice(strokes).map_err(|_| invalid)?,
+                    tag == 2,
+                )
             }
-            Some((1, dimensions)) if dimensions.len() >= 8 => {
+            Some((&tag @ (1 | 3), payload)) => {
+                let (ink, dimensions) = if tag == 1 {
+                    (Some(Color::Black), payload)
+                } else {
+                    let (&code, dimensions) = payload.split_first().ok_or(invalid)?;
+                    let ink = if code == 0 {
+                        None
+                    } else {
+                        Some(
+                            *[
+                                Color::Black,
+                                Color::Blue,
+                                Color::Red,
+                                Color::Green,
+                                Color::White,
+                            ]
+                            .get(usize::from(code - 1))
+                            .ok_or(invalid)?,
+                        )
+                    };
+                    (ink, dimensions)
+                };
+                if dimensions.len() < 8 {
+                    return Err(invalid.into());
+                }
                 let width = u32::from_le_bytes(dimensions[..4].try_into().unwrap());
                 let height = u32::from_le_bytes(dimensions[4..8].try_into().unwrap());
                 let w = width.saturating_sub(2 * MARGIN);
@@ -128,7 +170,7 @@ impl Original {
                     return Err(invalid.into());
                 }
                 RgbaImage::from_raw(width, height, pixels.to_vec())
-                    .map(Self::Image)
+                    .map(|image| Self::Image(image, ink))
                     .ok_or_else(|| invalid.into())
             }
             _ => Err(invalid.into()),
@@ -137,14 +179,14 @@ impl Original {
 
     pub fn library_preview(&self, weight: i8) -> Result<String> {
         match self {
-            Self::Image(image) => {
+            Self::Image(image, ink) => {
                 let scale = (224.0 / image.width() as f32)
                     .min(112.0 / image.height() as f32)
                     .min(1.0);
                 let w = (image.width() as f32 * scale).round().max(1.0) as u32;
                 let h = (image.height() as f32 * scale).round().max(1.0) as u32;
                 let mut thumbnail = image::imageops::thumbnail(image, w, h);
-                let mut styled = styled_image(&thumbnail, weight, None, &Control::default())?;
+                let mut styled = styled_image(&thumbnail, weight, *ink, &Control::default())?;
                 let preview = png(&styled);
                 wipe(styled.as_mut());
                 wipe(thumbnail.as_mut());
@@ -157,13 +199,13 @@ impl Original {
     pub fn object_count(&self) -> usize {
         match self {
             Self::Draw { strokes, .. } => strokes.len(),
-            Self::Image(_) => 1,
+            Self::Image(..) => 1,
         }
     }
 
     pub fn preview(&self, weight: i8, ink: Option<Color>) -> Result<String> {
         match self {
-            Self::Image(image) => {
+            Self::Image(image, _) => {
                 let mut styled = styled_image(image, weight, ink, &Control::default())?;
                 let preview = png(&styled);
                 wipe(styled.as_mut());
@@ -174,13 +216,14 @@ impl Original {
                 width,
                 height,
                 strokes,
+                fixed_weight,
             } => {
-                let radius = radius(weight, *width)?;
+                let radius = draw_radius(weight, *width, *fixed_weight)?;
                 let mut svg = format!(
                     r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {width} {height}">"#
                 );
                 for stroke in strokes {
-                    let c = stroke.color.pdf();
+                    let c = ink.unwrap_or(stroke.color).pdf();
                     let color = format!("#{:02x}{:02x}{:02x}", c.red(), c.green(), c.blue());
                     let first = stroke.points[0];
                     if stroke.points.len() == 1
@@ -217,7 +260,7 @@ impl Original {
 impl Drop for Original {
     fn drop(&mut self) {
         match self {
-            Self::Image(image) => wipe(image.as_mut()),
+            Self::Image(image, _) => wipe(image.as_mut()),
             Self::Draw { strokes, .. } => {
                 for point in strokes.iter_mut().flat_map(|stroke| &mut stroke.points) {
                     // These buffers are about to be freed. The volatile store prevents dead-store elimination.
@@ -258,7 +301,22 @@ pub fn radius(weight: i8, width: f32) -> Result<f32> {
     Ok(BASE_RADIUS + f32::from(weight) * step)
 }
 
+pub(super) fn draw_radius(weight: i8, width: f32, fixed_weight: bool) -> Result<f32> {
+    radius(
+        weight,
+        if fixed_weight {
+            DRAW_WEIGHT_WIDTH
+        } else {
+            width
+        },
+    )
+}
+
 pub fn drawing(strokes: Vec<Stroke>) -> Result<Original> {
+    draw_with_weight_basis(strokes, true)
+}
+
+fn draw_with_weight_basis(strokes: Vec<Stroke>, fixed_weight: bool) -> Result<Original> {
     if strokes.is_empty()
         || strokes.len() > 64
         || strokes.iter().any(|s| s.points.is_empty())
@@ -283,7 +341,7 @@ pub fn drawing(strokes: Vec<Stroke>) -> Result<Original> {
     }) {
         return Err("Draw a longer stroke before creating the signature.".into());
     }
-    let pad = radius(MAX_WEIGHT, 652.0)? + 1.0;
+    let pad = radius(MAX_WEIGHT, DRAW_WEIGHT_WIDTH)? + 1.0;
     Ok(Original::Draw {
         origin: Point {
             x: left - pad,
@@ -292,6 +350,7 @@ pub fn drawing(strokes: Vec<Stroke>) -> Result<Original> {
         width: right - left + pad * 2.0,
         height: bottom - top + pad * 2.0,
         strokes,
+        fixed_weight,
     })
 }
 
@@ -313,8 +372,7 @@ pub fn validate(placed: &[Placed], info: &DocumentInfo) -> Result<()> {
         let asset = sig.original.info(p.asset_id);
         let height = p.width * asset.height / asset.width;
         validate_weight(p.weight)?;
-        if (p.ink.is_some() && !asset.is_image)
-            || p.width <= 0.0
+        if p.width <= 0.0
             || height <= 0.0
             || !(0.0..=page.width).contains(&p.x)
             || !(0.0..=page.height).contains(&p.y)

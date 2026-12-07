@@ -1,10 +1,13 @@
 
-import {useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent} from 'react';
+import {useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent} from 'react';
 import {invoke} from '@tauri-apps/api/core';
 import {listen} from '@tauri-apps/api/event';
 import Icon from '../components/Icon';
-import {PdfDrawingControls, PdfDrawingLayer, usePdfDrawing} from './DrawOnPdf';
+import {AnnotationHistoryControls, PdfDrawingControls, PdfDrawingLayer, usePdfDrawing} from './DrawOnPdf';
 import {drawingShortcut, type PageStroke} from './drawingModel';
+import {annotationHistory, retainedAssets} from './annotationHistory';
+import {usePdfEraser} from './usePdfEraser';
+import PageNavigator, {usePageNavigation} from './PageNavigator';
 import TextToolbar from './TextToolbar';
 import SignCloseDialog from './SignCloseDialog';
 import CreateSignatureDialog from './CreateSignatureDialog';
@@ -63,14 +66,24 @@ export function EditorWorkspace({doc, onCloseRequest}:{
   doc:DocumentInfo;
   onCloseRequest: {current:(main:boolean) => void};
 }) {
-  const [boxes, setBoxes] = useState<TextBox[]>(() => doc.boxes.map((box, index) => ({...box, id:index + 1})));
-  const [signatures, setSignatures] = useState<Signature[]>(() => {
-    const assets = new Map(doc.signatureAssets.map(asset => [asset.id,asset]));
-    return doc.signatures.map((item,index) => ({...item,id:index + 1,asset:assets.get(item.assetId)!}));
+  const [history,dispatch] = useReducer(annotationHistory,doc,initial => {
+    const assets = new Map(initial.signatureAssets.map(asset => [asset.id,asset]));
+    return {
+      boxes:initial.boxes.map((box,index) => ({...box,id:index+1})),
+      signatures:initial.signatures.map((item,index) => ({...item,id:index+1,asset:assets.get(item.assetId)!})),
+      strokes:initial.drawings,past:[],future:[],
+    };
   });
+  const {boxes,signatures} = history;
+  const setBoxes = (update:(items:TextBox[])=>TextBox[]) => dispatch({kind:'boxes',update});
   const [baseline, setBaseline] = useState(() => JSON.stringify({boxes:doc.boxes,signatures:doc.signatures,drawings:doc.drawings}));
   const [drawingMode, setDrawingMode] = useState(false);
-  const draw = usePdfDrawing(doc.drawings);
+  const [erasingMode,setErasingMode] = useState(false);
+  const ownedAssets = useRef(new Set(doc.signatures.map(item => item.assetId)));
+  const draw = usePdfDrawing(doc.drawings,{
+    strokes:history.strokes,add:stroke => dispatch({kind:'add',stroke}),edit:editHistory,
+    canUndo:history.past.length > 0,canRedo:history.future.length > 0,
+  });
   const strokesByPage = useMemo(() => {
     const pages = new Map<number,PageStroke[]>();
     for (const stroke of draw.strokes) {
@@ -99,6 +112,8 @@ export function EditorWorkspace({doc, onCloseRequest}:{
   const drag = useRef<{box:TextBox; x:number; y:number; pointer:number} | null>(null);
   const placement = useRef<{page:number; x:number; y:number} | null>(null);
   const scroll = useRef<HTMLDivElement>(null);
+  const eraser = usePdfEraser(scroll,doc.pages,history,hits => dispatch({kind:'erase',hits}));
+  const gesturePending = draw.isDrawing || Boolean(eraser.hits);
   const active = boxes.find(box => box.id === activeId);
   const boxesByPage = useMemo(() => {
     const pages = new Map<number,TextBox[]>();
@@ -120,6 +135,17 @@ export function EditorWorkspace({doc, onCloseRequest}:{
   const dirty = serializedSnapshot !== baseline;
   const cssScale = CSS_PIXELS_PER_POINT * (zoom / 100);
   const {previews, retry} = usePagePreviews(scroll, doc.pages, cssScale);
+  const navigation = usePageNavigation(scroll,cssScale);
+
+  useEffect(() => {
+    const live = retainedAssets(history);
+    for (const id of live) ownedAssets.current.add(id);
+    for (const id of ownedAssets.current) {
+      if (live.has(id)) continue;
+      ownedAssets.current.delete(id);
+      releaseAsset(id);
+    }
+  }, [history]);
 
   useLayoutEffect(() => {
     if (focusId.current !== null) {
@@ -136,6 +162,13 @@ export function EditorWorkspace({doc, onCloseRequest}:{
     setBoxes(previous => previous.filter(box => box.id === id || hasText(box)));
     setActiveId(id);
     setActiveSignatureId(null);
+  }
+
+  function editHistory(kind:'undo'|'redo') {
+    if (saveLock.current || eraser.active.current) return;
+    setActiveId(null);
+    setActiveSignatureId(null);
+    dispatch({kind});
   }
 
   function releaseAsset(id:number) {
@@ -159,18 +192,17 @@ export function EditorWorkspace({doc, onCloseRequest}:{
   }
 
   function changeSignature(id:number, patch:Partial<Signature>) {
-    if (!saveLock.current) setSignatures(items => items.map(item => item.id === id ? {...item,...patch} : item));
+    if (!saveLock.current) dispatch({kind:'signatures',update:items => items.map(item => item.id === id ? {...item,...patch} : item)});
   }
 
   function removeSignature(item:Signature) {
-    setSignatures(items => items.filter(other => other.id !== item.id));
+    dispatch({kind:'signatures',update:items => items.filter(other => other.id !== item.id),remove:true});
     setActiveSignatureId(null);
-    if (!signatures.some(other => other.id !== item.id && other.assetId === item.assetId)) releaseAsset(item.assetId);
     scroll.current?.focus({preventScroll:true});
   }
 
   function pageAction(page: number, left: number, top: number) {
-    if (saveLock.current || drawingMode) return;
+    if (saveLock.current || drawingMode || erasingMode) return;
     const asset = pendingAsset.current;
     const action = pageClickAction(true, activeId !== null || activeSignatureId !== null, placing || Boolean(asset));
     if (action === 'deselect') { select(null); return; }
@@ -179,7 +211,8 @@ export function EditorWorkspace({doc, onCloseRequest}:{
       const point = documentPosition(left, top, cssScale, doc.pages[page]);
       const id = ++signatureSequence.current;
       setPlacement(undefined);
-      setSignatures(items => [...items,{id,asset,assetId:asset.id,page,...placeSignature(point,asset,doc.pages[page]),weight:asset.initialWeight,ink:initialInk(asset),angle:0}]);
+      dispatch({kind:'placeSignature',signature:{id,asset,assetId:asset.id,page,
+        ...placeSignature(point,asset,doc.pages[page]),weight:asset.initialWeight,ink:initialInk(asset),angle:0}});
       selectSignature(id);
       setError('');
       return;
@@ -192,7 +225,8 @@ export function EditorWorkspace({doc, onCloseRequest}:{
     const point = documentPosition(left, top, cssScale, doc.pages[page]);
     focusId.current = id;
     setError('');
-    setBoxes(previous => [...previous.filter(hasText), {id, page, ...point, ...textDefaults}]);
+    setBoxes(previous => previous.filter(hasText));
+    dispatch({kind:'placeText',box:{id,page,...point,...textDefaults}});
     setActiveId(id);
   }
 
@@ -245,7 +279,7 @@ export function EditorWorkspace({doc, onCloseRequest}:{
 
   function requestClose(fromMain: boolean) {
     const action = editorCloseAction(saveLock.current, dirty);
-    if (action === 'wait' || showCloseDialog || showSignatureDialog || draw.recording.current) return;
+    if (action === 'wait' || showCloseDialog || showSignatureDialog || draw.recording.current || eraser.active.current) return;
     if (action === 'close') { finishClose(); return; }
     setError('');
     setMainClose(fromMain);
@@ -272,7 +306,7 @@ export function EditorWorkspace({doc, onCloseRequest}:{
   }
 
   async function save(close?: () => void) {
-    if (saveLock.current || draw.recording.current) return;
+    if (saveLock.current || draw.recording.current || eraser.active.current) return;
     if (!dirty) { finishClose(close); return; }
     saveLock.current = true;
     setBusy(true);
@@ -289,7 +323,7 @@ export function EditorWorkspace({doc, onCloseRequest}:{
   }
 
   return <main className="sign-editor" onKeyDown={event => {
-    if (busy || draw.recording.current || showCloseDialog || showSignatureDialog || event.defaultPrevented) return;
+    if (busy || draw.recording.current || eraser.active.current || showCloseDialog || showSignatureDialog || event.defaultPrevented) return;
     const editable = event.target instanceof Element &&
       Boolean(event.target.closest('textarea,[contenteditable="true"],input:not([type="range"]):not([type="color"])'));
     const action = drawingShortcut(event.key,event.ctrlKey,event.shiftKey,event.altKey,event.metaKey,editable);
@@ -300,10 +334,13 @@ export function EditorWorkspace({doc, onCloseRequest}:{
   }}>
       <header className="sign-document-bar">
         <h1 dir="auto">{doc.name}</h1>
+        <div className="sign-document-controls">
         <div className="sign-zoom" role="group" aria-label="Document zoom">
-          <button type="button" className="sign-tool-button" title="Zoom out" aria-label="Zoom out" disabled={zoom === 50} onClick={() => setZoom(clamp(zoom - 25, 50, 200))}>−</button>
+          <button type="button" className="sign-tool-button" title="Zoom out" aria-label="Zoom out" disabled={zoom === 50 || gesturePending} onClick={() => setZoom(clamp(zoom - 25, 50, 200))}><span aria-hidden="true">−</span></button>
           <output aria-label="Zoom">{zoom}%</output>
-          <button type="button" className="sign-tool-button" title="Zoom in" aria-label="Zoom in" disabled={zoom === 200} onClick={() => setZoom(clamp(zoom + 25, 50, 200))}>+</button>
+          <button type="button" className="sign-tool-button" title="Zoom in" aria-label="Zoom in" disabled={zoom === 200 || gesturePending} onClick={() => setZoom(clamp(zoom + 25, 50, 200))}><span aria-hidden="true">+</span></button>
+        </div>
+        <PageNavigator page={navigation.page} total={doc.pages.length} goTo={navigation.goTo} />
         </div>
         {doc.signed && <p className="sign-notice sign-tool-tip">This PDF contains digital signatures. Editing may invalidate them.</p>}
         {error && !showCloseDialog && <p className="sign-notice sign-tool-tip selection-error" role="alert">{error}</p>}
@@ -311,19 +348,34 @@ export function EditorWorkspace({doc, onCloseRequest}:{
       </header>
     <aside className="sign-tools" aria-label="PDF tools">
       <div className="sign-tools-list">
-        <button type="button" className="button button-quiet sign-tool" aria-pressed={drawingMode} disabled={busy || draw.isDrawing}
-          onClick={() => { cancelPlacement(); setPlacing(false); select(null); setDrawingMode(!drawingMode); }}>
+        <button type="button" className="button button-quiet sign-tool" aria-pressed={drawingMode && !showSignatureDialog} disabled={busy || gesturePending}
+          onClick={() => { cancelPlacement(); setPlacing(false); select(null); setErasingMode(false); setDrawingMode(!drawingMode); }}>
           <Icon name="draw" /><span>Draw</span>
         </button>
-        {drawingMode && <PdfDrawingControls draw={draw} disabled={busy || draw.isDrawing} />}
-        <button type="button" className="button button-quiet sign-tool" aria-pressed={placing}
-          disabled={busy || draw.isDrawing} onClick={() => { cancelPlacement(); setDrawingMode(false); if (placing || activeSignature) select(null); setPlacing(!placing); }}>
+        {drawingMode && <PdfDrawingControls draw={draw} disabled={busy || gesturePending} />}
+        <button type="button" className="button button-quiet sign-tool" aria-pressed={placing && !showSignatureDialog}
+          disabled={busy || gesturePending} onClick={() => { cancelPlacement(); setDrawingMode(false); setErasingMode(false); if (placing || activeSignature) select(null); setPlacing(!placing); }}>
           <Icon name="text" /><span>Add Text</span>
         </button>
-        <button type="button" className="button button-quiet sign-tool" aria-haspopup="dialog"
-          disabled={busy || draw.isDrawing || Boolean(pendingSignature) || signatures.length >= maxSignatures} onClick={() => setShowSignatureDialog(true)}>
+        <button type="button" className="button button-quiet sign-tool" aria-haspopup="dialog" aria-pressed={Boolean(pendingSignature) || showSignatureDialog}
+          disabled={busy || gesturePending || Boolean(pendingSignature) || signatures.length >= maxSignatures} onClick={() => {
+            setDrawingMode(false);
+            setPlacing(false);
+            setErasingMode(false);
+            select(null);
+            dispatch({kind:'reserveAsset'});
+            setShowSignatureDialog(true);
+          }}>
           <Icon name="signature" /><span>Add Signature</span>
         </button>
+        <button type="button" className="button button-quiet sign-tool" aria-pressed={erasingMode && !showSignatureDialog}
+          disabled={busy || gesturePending}
+          onClick={() => { cancelPlacement(); setPlacing(false); select(null); setDrawingMode(false); setErasingMode(!erasingMode); }}>
+          <Icon name="eraser" /><span>Eraser</span>
+        </button>
+        {erasingMode && <div className="sign-tool-tip">
+          <AnnotationHistoryControls draw={draw} disabled={busy || gesturePending} />
+        </div>}
         {signatures.length >= maxSignatures && <p className="field-help sign-tool-tip">Remove a signature to add another.</p>}
         {pendingSignature && <div className="signature-placement-help sign-tool-tip">
           <p className="field-help" role="status">{active || activeSignature ? 'Click empty page space to deselect.' : 'Click a page to place the signature.'}</p>
@@ -331,20 +383,23 @@ export function EditorWorkspace({doc, onCloseRequest}:{
         </div>}
         {placing && <p className="field-help sign-tool-tip">{active || activeSignature ? 'Click empty page space to deselect.' : 'Click a page to add text.'}</p>}
       </div>
-      <button type="button" className="button button-primary sign-save" disabled={busy || draw.isDrawing || (!dirty && !doc.boxes.length && !doc.signatures.length && !doc.drawings.length)}
+      <button type="button" className="button button-primary sign-save" disabled={busy || gesturePending || (!dirty && !doc.boxes.length && !doc.signatures.length && !doc.drawings.length)}
         onClick={() => void save()}>Save and close</button>
     </aside>
     <section className="sign-document" aria-label="PDF document">
       <div ref={scroll} className="sign-document-scroll" aria-label="Document pages" tabIndex={0}
+        onScroll={navigation.sync} onPointerMove={eraser.move} onPointerUp={event => eraser.finish(event)}
+        onPointerCancel={event => eraser.finish(event)} onLostPointerCapture={event => eraser.finish(event)}
         onClick={event => { if (event.target === event.currentTarget && !busy) select(null); }}>
         {doc.pages.map((page, index) => {
           const preview = previews[index];
           const canPlace = Boolean(preview?.url && !busy && activeId === null && activeSignatureId === null);
           return <section key={index} className="sign-page" data-sign-page={index}
-            data-placing={placing && canPlace} data-signature-placement={Boolean(pendingSignature) && canPlace}
+            data-erasing={erasingMode && !busy} data-placing={placing && canPlace} data-signature-placement={Boolean(pendingSignature) && canPlace}
             style={{width:page.width * cssScale, height:page.height * cssScale}}
             tabIndex={(placing || pendingSignature) && preview?.url && !busy ? 0 : undefined}
             aria-label={'Page ' + (index + 1)}
+            onPointerDownCapture={event => { if (erasingMode && !busy) eraser.begin(event); }}
             onPointerDown={event => {
               const hitPage = event.target instanceof HTMLImageElement && event.target.parentElement === event.currentTarget;
               placement.current = hitPage && event.button === 0
@@ -368,7 +423,7 @@ export function EditorWorkspace({doc, onCloseRequest}:{
                 <span>Page {index + 1}</span>
                 {preview?.error && <button type="button" className="button button-secondary" title={preview.error} onClick={() => retry(index)}>Retry preview</button>}
               </div>}
-            {boxesByPage.get(index)?.map(box => {
+            {boxesByPage.get(index)?.filter(box => !eraser.hits?.boxes.has(box.id)).map(box => {
               const fontSize = box.sizePx * zoom / 100;
               const font = doc.fonts[fontIndex(box)];
               const padding = Math.max(0, (font.ascent + font.descent - box.lineSpacing) * fontSize / 2);
@@ -396,8 +451,8 @@ export function EditorWorkspace({doc, onCloseRequest}:{
                 </button>}
                 <span aria-hidden="true">{box.text}{'\u200b'}</span>
                 <textarea id={inputId(box.id)} value={box.text} aria-label={'Added text on page ' + (index + 1)}
-                  rows={1} wrap="off" spellCheck={false} dir="ltr" maxLength={MAX_TEXT} readOnly={busy} tabIndex={drawingMode ? -1 : undefined}
-                  onFocus={() => { if (!busy && activeId !== box.id) select(box.id); }}
+                  rows={1} wrap="off" spellCheck={false} dir="ltr" maxLength={MAX_TEXT} readOnly={busy || erasingMode} tabIndex={drawingMode || erasingMode ? -1 : undefined}
+                  onFocus={() => { if (!busy && !erasingMode && activeId !== box.id) select(box.id); }}
                   onChange={event => change(box.id, {text:event.currentTarget.value})}
                   onKeyDown={event => {
                     if (event.altKey && event.key === 'F10') {
@@ -407,11 +462,11 @@ export function EditorWorkspace({doc, onCloseRequest}:{
                   }} />
               </div>;
             })}
-            {signatures.filter(item => item.page === index).map(item => <SignatureBox key={item.id} item={item}
+            {signatures.filter(item => item.page === index && !eraser.hits?.signatures.has(item.id)).map(item => <SignatureBox key={item.id} item={item}
               page={page} scale={cssScale} selected={item.id === activeSignatureId} preview={signaturePreviews.preview(item)}
-              disabled={busy || drawingMode} select={() => { placement.current = null; selectSignature(item.id); }}
+              disabled={busy || drawingMode || erasingMode} select={() => { placement.current = null; selectSignature(item.id); }}
               change={patch => changeSignature(item.id,patch)} retry={() => signaturePreviews.retry(item)} />)}
-            {preview?.url && <PdfDrawingLayer page={page} index={index} strokes={strokesByPage.get(index) ?? []}
+            {preview?.url && <PdfDrawingLayer page={page} index={index} strokes={strokesByPage.get(index)?.filter(stroke => !eraser.hits?.strokes.has(stroke)) ?? []}
               draw={draw} enabled={drawingMode && !busy} textLines={preview.textLines ?? []} />}
           </section>;
         })}
@@ -419,8 +474,8 @@ export function EditorWorkspace({doc, onCloseRequest}:{
       {active && <TextToolbar key={active.id} box={active} scroll={scroll} disabled={busy}
         change={patch => change(active.id, patch)}
         remove={() => { setBoxes(previous => previous.filter(box => box.id !== active.id)); setActiveId(null); scroll.current?.focus({preventScroll:true}); }} />}
-      {activeSignature && <SignatureToolbar item={activeSignature} scroll={scroll} disabled={busy}
-        change={weight => changeSignature(activeSignature.id,{weight})} changeInk={ink => changeSignature(activeSignature.id,{ink})}
+      {activeSignature && <SignatureToolbar key={activeSignature.id} item={activeSignature} scroll={scroll} disabled={busy}
+        change={patch => changeSignature(activeSignature.id,patch)}
         remove={() => removeSignature(activeSignature)} />}
     </section>
     {showSignatureDialog && <CreateSignatureDialog onClosed={asset => {
@@ -429,6 +484,7 @@ export function EditorWorkspace({doc, onCloseRequest}:{
       cancelPlacement();
       setPlacing(false);
       setDrawingMode(false);
+      setErasingMode(false);
       select(null);
       setPlacement(asset);
     }} />}

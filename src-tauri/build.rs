@@ -135,6 +135,7 @@ fn main() {
             "list_saved_signatures",
             "use_saved_signature",
             "delete_saved_signature",
+            "rename_saved_signature",
             "adjust_signature_image",
             "create_signature_asset",
             "preview_signature_asset",

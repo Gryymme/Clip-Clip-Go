@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-rename-saved-signature"
+description = "Enables the rename_saved_signature command without any pre-configured scope."
+commands.allow = ["rename_saved_signature"]
+
+[[permission]]
+identifier = "deny-rename-saved-signature"
+description = "Denies the rename_saved_signature command without any pre-configured scope."
+commands.deny = ["rename_saved_signature"]

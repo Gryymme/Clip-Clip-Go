@@ -104,8 +104,10 @@ try {
   assert.match(drawInk, /d="M20 10L120 10M10 76L120 76"/);
   assert.match(drawInk, /stroke="rgb\(238,173,12\)" stroke-width="28" stroke-opacity="0.32" stroke-linecap="butt"/);
   assert.equal((drawInk.match(/<path /g) ?? []).length,1);
-  assert.match(demo, /aria-haspopup="dialog"><svg.*Add Signature<\/span>/);
+  assert.match(demo, /aria-haspopup="dialog"[^>]*><svg.*Add Signature<\/span>/);
   assert.match(worst, /aria-label="Signature on page 500"/);
+  assert.match(worst, /aria-label="Current page"[^>]*>.*<span>of 500<\/span>/);
+  assert.match(demo, /Add Signature<\/span><\/button><button[^>]*><svg.*<span>Eraser<\/span>/);
   assert.equal((signature.match(/role="tab"/g) ?? []).length, 3);
   assert.ok(signature.indexOf('id="signature-tab-saved"') < signature.indexOf('id="signature-tab-draw"'));
   assert.match(signature, /role="tab"[^>]+aria-selected="true"[^>]*>.*Saved<\/button>/);
@@ -115,8 +117,8 @@ try {
   assert.equal((savedList.match(/class="signature-saved-card"/g) ?? []).length,24);
   assert.match(savedList, /aria-pressed="true"/);
   assert.match(savedList, /protected records were kept/);
-  assert.equal((savedList.match(/aria-label="Delete saved signature \d+"/g) ?? []).length,24);
-  assert.match(savedList, /Saved signature 1<\/button><button[^>]*aria-label="Delete saved signature 1"/);
+  assert.equal((savedList.match(/aria-label="Delete Saved signature \d+"/g) ?? []).length,24);
+  assert.match(savedList, /Saved signature 1<\/span><\/button><div class="signature-saved-actions"><button[^>]*aria-label="Rename Saved signature 1"[^]*?aria-label="Delete Saved signature 1"/);
   assert.match(deleteDialog, /<dialog class="companion-dialog" aria-label="Delete saved signature"/);
   assert.match(deleteDialog, /autofocus=""[^>]*>Cancel<\/button>/);
   assert.match(deleteDialog, /button-destructive[^>]*>Delete<\/button>/);
@@ -127,22 +129,24 @@ try {
   assert.match(signature, /class="sr-only" role="status" aria-atomic="true"/);
   assert.match(signature, /class="signature-upload-notice" popover="manual" aria-hidden="true">File not supported/);
   assert.doesNotMatch(signature, />Type<|>Cancel</);
-  assert.match(uploaded, /signature-upload-area[^>]*><img class="signature-upload-preview"[^>]*><\/div>$/);
-  assert.match(uploadActions, /Background removal<\/span><select>.*value="faint" selected="".*<\/select><\/label><button[^>]*>Learn more<\/button><button[^>]*>Replace image/);
-  assert.match(removalHelp, /<dialog class="companion-dialog" aria-label="Background removal".*<dt>Keep faint ink<\/dt>.*<dt>Standard<\/dt>.*<dt>Clean edges<\/dt>/);
+  assert.match(uploaded, /signature-image-pad[^>]*><img class="signature-upload-preview"[^>]*><span>Signature preview<\/span>.*>Replace image<\/button>/);
+  assert.match(uploadActions, /Background removal<\/label><button[^>]*aria-label="Learn more about background removal".*<\/button><select[^>]*>.*value="faint" selected=""/);
+  assert.match(removalHelp, /<dialog class="companion-dialog" aria-label="Background removal".*<dt><strong>Keep faint ink<\/strong><\/dt>.*<dt><strong>Standard<\/strong><\/dt>.*<dt><strong>Clean edges<\/strong><\/dt>/);
   assert.doesNotMatch(uploaded, /Or drop images here|>Upload image<\/button>|Background removal/);
-  for (const label of ['Black','Blue','Red','Green','White','Undo stroke','Redo stroke']) {
+  for (const label of ['Black','Blue','Red','Green','Undo stroke','Redo stroke']) {
     assert.ok(signature.includes('aria-label="' + label + '"'), label);
   }
   assert.match(signature, />Clear<\/button>/);
-  assert.match(signatureToolbar, /aria-label="Thin signature strokes"/);
-  assert.match(signatureToolbar, /aria-label="Reset to original stroke weight" disabled=""/);
-  assert.doesNotMatch(uploaded, /Signature stroke weight|signature-draw-weight|signature-weight/);
+  assert.doesNotMatch(signatureToolbar, /aria-label="Thin signature strokes"/);
+  assert.doesNotMatch(signature, /aria-label="White"/);
+  assert.match(signatureToolbar, /aria-label="Reset signature style" title="Reset signature style"/);
+  assert.match(toolbar, /aria-label="Reset text style" title="Reset text style"/);
+  assert.match(uploaded, /Signature stroke weight/);
   assert.match(signature, /class="signature-draw-style">.*class="signature-colors"[^]*class="signature-draw-weight"><input type="range" aria-label="Signature stroke weight" min="-8" max="8"/);
-  assert.match(signature, /class="signature-width-sample"[^>]*><path d="M5 15 C[^"]*"[^>]*stroke-width="3.3"/);
-  assert.match(signatureToolbar, /aria-label="Stroke weight"[^>]*>Original/);
-  assert.match(signatureToolbar, /aria-label="Black"[^>]*aria-pressed="true"/);
-  assert.match(signatureToolbar, /aria-label="White"[^>]*>.*>Original color<\/button>/);
+  assert.match(signature, /class="signature-width-sample"[^>]*><path data-black-sample="true" d="M5 15 C[^"]*"[^>]*stroke-width="3.3"/);
+  assert.match(signatureToolbar, /aria-label="Stroke weight"[^>]*aria-expanded="false"/);
+  assert.match(signatureToolbar, /aria-label="Signature ink color"[^>]*aria-expanded="false"/);
+  assert.doesNotMatch(signatureToolbar, /Original color|aria-label="White"/);
   assert.equal((signatureBox.match(/aria-label="Resize signature from /g) ?? []).length, 4);
   assert.match(signatureBox, /height:1[.]36125px;rotate:37deg/);
   assert.equal((signatureBox.match(/aria-label="Rotate signature from /g) ?? []).length,4);
@@ -175,7 +179,7 @@ try {
   assert.match(signatureControls, /onClick=\{event => event.stopPropagation\(\)\}/);
   assert.match(signatureCss, /\.sign-text-grip[\s\S]*cursor: grab/);
   assert.match(signatureCss, /\.signature-pad \{[^}]*background: #f3f3f3/);
-  assert.match(signatureCss, /\.signature-upload-area \{[^}]*border: 1px dashed/);
+  assert.match(signatureCss, /\.signature-method-box \{[^}]*border: 1px dashed/);
   assert.match(signatureCss, /block-size: min\(34rem, calc\(100dvh - 2rem\)\)/);
   assert.match(signatureCss, /grid-template-rows: auto minmax\(0, 1fr\) auto/);
   assert.match(signatureCss, /scrollbar-gutter: stable both-edges/);
@@ -185,8 +189,8 @@ try {
   assert.match(signatureCss, /\.signature-rotation-handle \{[^}]*inset: calc\(100% \+ 28px\) auto auto 50%/);
   assert.match(signatureCss, /\.signature-tabs-inset, \.signature-dialog-body \{[^}]*scrollbar-gutter: stable both-edges/);
   assert.match(signatureCss, /\.signature-saved-cards \{[^}]*padding: var\(--space-1\) 0/);
-  assert.match(signatureCss, /\.signature-saved-item:is\(:hover, :focus-within\) \.signature-saved-delete/);
-  assert.match(signatureCss, /@media \(any-pointer: coarse\) \{\s*\.signature-saved-delete/);
+  assert.match(signatureCss, /\.signature-saved-item:is\(:hover, :focus-within, \[data-editing="true"\]\) \.signature-saved-actions/);
+  assert.match(signatureCss, /@media \(any-pointer: coarse\) \{\s*\.signature-saved-actions/);
   assert.match(signatureCss, /\.signature-upload-preview \{[^}]*object-fit: contain/);
   assert.match(signatureCss, /\.signature-pad, \.signature-upload-area \{[^}]*inline-size: 100%[^}]*block-size: var\(--signature-canvas-height\)/);
   assert.match(signatureCss, /\.signature-create-actions \{[^}]*display: flex[^}]*align-items: center/);
@@ -195,7 +199,7 @@ try {
   assert.match(signatureCss, /\.signature-draw-actions button:nth-child\(2\) \.icon \{ translate: 0 1px/);
   assert.match(signatureCss, /prefers-reduced-motion: reduce/);
   assert.match(editorCss, /\.sign-editor \{[^}]*inline-size: 100%[^}]*scrollbar-gutter: auto/);
-  assert.match(editorCss, /\.sign-document-bar \{[^}]*padding-inline-start: var\(--space-5\)/);
+  assert.match(editorCss, /\.sign-document-bar \{[^}]*padding-inline: var\(--space-5\)/);
   assert.match(workspace, /field-help sign-tool-tip/);
   assert.match(workspace, /event.altKey && event.key === 'F10'/);
   assert.doesNotMatch(workspace, /Press Alt\+F10 from a textbox/);
@@ -300,11 +304,16 @@ try {
       const body = node('.signature-dialog-body');
       const box = node('[role="tabpanel"]:not([hidden]) :is(.signature-pad, .signature-upload-area)');
       const footer = node('.signature-create-actions');
+      const group = node('[role="tabpanel"]:not([hidden]) .signature-upload-box, .signature-draw-panel:not([hidden])');
       return {
-        dialog:bounds(dialog), tabs:bounds(node('.signature-tabs')), box:box && bounds(box), footer:bounds(footer),
+        dialog:bounds(dialog), tabs:bounds(node('.signature-tabs')), box:box && bounds(box), group:group && bounds(group), footer:bounds(footer),
         panelOverflow:body.scrollHeight - body.clientHeight,
         actions:Array.from(footer.children).map(bounds),
         image:node('.signature-upload-preview') && bounds(node('.signature-upload-preview')),
+        imageBackground:node('.signature-upload-preview') && frame.contentWindow.getComputedStyle(node('.signature-upload-preview')).backgroundColor,
+        uploadStyle:node('.signature-upload-box .signature-draw-style') && bounds(node('.signature-upload-box .signature-draw-style')),
+        uploadWeight:node('.signature-upload-box .signature-draw-weight') && bounds(node('.signature-upload-box .signature-draw-weight')),
+        originalColor:node('.signature-original-color') && bounds(node('.signature-original-color')),
       };
     };
     const url = new URL('../.engine-cache/ui-check/sign-pdf-measure.html',import.meta.url);
@@ -316,7 +325,7 @@ try {
     const runtimeScript = bundle.output.find(entry => entry.type === 'chunk').code.replaceAll('</script','<\\/script');
     await writeFile(url,'<!doctype html><meta charset="utf-8"><body><pre id="measurements"></pre><script>' +
       'const css=' + JSON.stringify(css).replaceAll('<','\\u003c') + ';const markup=' + JSON.stringify(frameMarkup).replaceAll('<','\\u003c') +
-      ';const measure=' + measure.toString() + ';Promise.all([[540,400,"light"],[1100,600,"dark"]].map(async ([w,h,t])=>Promise.all(markup.map(m=>measure(m,w,h,t))))).then(result=>{document.querySelector("pre").textContent=JSON.stringify(result)});</script><script>' + runtimeScript + '</script>');
+      ';window.fixtureEditorCss=css;const measure=' + measure.toString() + ';Promise.all([[540,400,"light"],[1100,600,"dark"]].map(async ([w,h,t])=>Promise.all(markup.map(m=>measure(m,w,h,t))))).then(result=>{document.querySelector("pre").textContent=JSON.stringify(result)});</script><script>' + runtimeScript + '</script>');
     const chrome = process.env.POPUP_TEST_CHROME || 'C:/Program Files/Google/Chrome/Application/chrome.exe';
     const {mkdtemp} = await import('node:fs/promises');
     const profile = await mkdtemp(fileURLToPath(new URL('../.engine-cache/ui-check/chrome-sign-',import.meta.url)));
@@ -332,19 +341,26 @@ try {
         assert.deepEqual(pane.dialog,saved.dialog);
         assert.deepEqual(pane.footer,saved.footer);
         assert.equal(pane.panelOverflow,0);
-        assert.equal(pane.box[0],pane.tabs[0]);
-        assert.equal(pane.box[2],pane.tabs[2]);
-        assert.deepEqual(pane.box.slice(2),draw.box.slice(2));
+        assert.equal(pane.group[0],pane.tabs[0]);
+        assert.equal(pane.group[2],pane.tabs[2]);
+        assert.equal(pane.box[0],draw.box[0]);
+        assert.ok(pane.box[0] > pane.group[0]);
+        assert.deepEqual(pane.group,draw.group);
+        if (pane !== prompt) assert.deepEqual(pane.box,draw.box);
       }
-      assert.equal(ready.actions.length,4);
+      assert.equal(ready.imageBackground,'rgb(255, 255, 255)');
+      assert.ok(ready.originalColor[1]+ready.originalColor[3] <= ready.uploadStyle[1]+ready.uploadStyle[3]);
+      assert.ok(ready.uploadWeight[1]+ready.uploadWeight[3] <= ready.uploadStyle[1]+ready.uploadStyle[3]);
+      assert.ok(ready.originalColor[0]+ready.originalColor[2] <= ready.uploadWeight[0]);
+      assert.equal(ready.actions.length,2);
       assert.ok(ready.actions.every(([x,y,w,h],index) => y === ready.actions[0][1] && h === ready.actions[0][3] &&
         (!index || x >= ready.actions[index-1][0]+ready.actions[index-1][2])));
-      assert.ok(ready.actions[3][0]+ready.actions[3][2] <= ready.box[0]+ready.box[2]);
-      assert.ok(ready.image[0] >= ready.box[0] && ready.image[0]+ready.image[2] <= ready.box[0]+ready.box[2]);
+      assert.ok(ready.actions[1][0]+ready.actions[1][2] <= ready.group[0]+ready.group[2]);
+      assert.ok(ready.image[0] >= ready.box[0] && ready.image[0]+ready.image[2] <= ready.group[0]+ready.group[2]);
       assert.ok(ready.image[1] >= ready.box[1] && ready.image[1]+ready.image[3] <= ready.box[1]+ready.box[3]);
     }
     console.log('Chromium measured aligned boxes, matching dialog frames, and a one-row upload footer at 540×400 and 1100×600.');
-    console.log('Mounted Draw controls verified live previews, all neon swatches, an adjacent-line drag, cancellation, and the scan fallback.');
+    console.log('Mounted controls verified rename containment and its name limit, sidebar mode clearing, drawn signature color and reset, and editor regressions.');
   }
   console.log('Sign PDF layout and Queue handoff checks passed for upload, staged edits, errors, 500 pages, toolbar, signature dialog and close controls. Fixture includes theme, width and text-size controls.');
 } finally {

@@ -67,9 +67,10 @@
   font-size: .75em;
   font-weight: var(--weight-description);
 }
-.sign-tool[aria-pressed="true"] {
-  background: var(--color-accent-surface);
-  color: var(--color-text);
+.sign-tools .sign-tool.button[aria-pressed="true"] {
+  background: var(--color-accent);
+  color: #fff;
+  opacity: 1;
 }
 .sign-save { flex-shrink: 0; white-space: normal; overflow-wrap: anywhere; }
 .sign-document { display: grid; grid-template-rows: minmax(0, 1fr); min-width: 0; min-height: 0; }
@@ -80,7 +81,7 @@
   align-items: start;
   gap: var(--space-1) var(--space-3);
   padding: var(--space-3);
-  padding-inline-start: var(--space-5);
+  padding-inline: var(--space-5);
   max-height: 34vh;
   overflow: auto;
   background: var(--color-surface);
@@ -105,6 +106,29 @@
   font-variant-numeric: tabular-nums;
 }
 .sign-zoom output { min-width: 3.5ch; text-align: center; }
+.sign-zoom .sign-tool-button > span { scale: 1.4; }
+.sign-document-controls, .sign-page-navigator {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: var(--text-small);
+  font-variant-numeric: tabular-nums;
+}
+.sign-page-navigator {
+  padding-inline-start: var(--space-2);
+  border-inline-start: 1px solid var(--color-control-border);
+  white-space: nowrap;
+}
+.sign-page-navigator input {
+  inline-size: 4.5ch;
+  min-block-size: 28px;
+  padding: 2px;
+  border: 1px solid var(--color-control-border);
+  border-radius: var(--radius-control);
+  background: var(--color-background);
+  text-align: center;
+}
+.sign-page-navigator input:focus-visible { outline-offset: 1px; }
 .sign-notice {
   grid-column: 1 / -1;
   margin: 0;
@@ -128,6 +152,12 @@
   color: #181818;
   outline: 1px solid var(--color-control-border);
 }
+.sign-page[data-erasing="true"] {
+  cursor: url('./eraser-cursor.svg') 9 21, crosshair;
+  touch-action: none;
+  user-select: none;
+}
+.sign-page[data-erasing="true"] :is(.sign-textbox,.sign-signature,.pdf-ink-layer) { pointer-events: none; }
 .sign-page[data-placing="true"] > img {
   cursor: url('./add-text-cursor.svg') 15 15, text;
 }
@@ -235,7 +265,11 @@
   border-radius: 50%;
 }
 .sign-toolbar-panel { padding-top: 3px; margin-top: 3px; border-top: 1px solid var(--color-border); }
-.sign-spacing-panel { gap: var(--space-2); }
+.sign-spacing-panel {
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding-inline: calc(var(--space-2) + 3px) 2px;
+}
 .sign-spacing-panel .sign-tool-group { column-gap: 4px; }
 @media (hover: hover) {
   .sign-tool-button:not(:disabled):hover { background-color: var(--color-hover); }
@@ -348,9 +382,9 @@
   height: 64px;
   overflow: visible;
   border-radius: var(--radius-control);
-  background: #737373;
+
 }
-.pdf-draw-controls:has(.pdf-highlighter-colors) .pdf-thickness-sample { background: #fff; }
+
 .pdf-highlighter-colors {
   display: grid;
   grid-template-columns: repeat(5, minmax(0, 1fr));

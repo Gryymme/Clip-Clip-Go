@@ -51,13 +51,12 @@ test('the wheel yields RGB colors and the brushes have distinct defaults', () =>
 });
 
 test('the drawn signature pad previews subtle, bounded weight steps', () => {
-  const ink = [{color:'red',points:[{x:8,y:55},{x:615,y:53}]}];
-  assert.equal(signaturePadRadius(0,ink),pad.radius);
-  assert.ok(signaturePadRadius(-8,ink) >= pad.radius/2);
-  assert.ok(signaturePadRadius(-8,ink) < signaturePadRadius(-1,ink));
-  assert.ok(signaturePadRadius(-1,ink) < signaturePadRadius(0,ink));
-  assert.ok(signaturePadRadius(1,ink) > signaturePadRadius(0,ink));
-  assert.equal(signaturePadRadius(0,ink),pad.radius);
+  assert.equal(signaturePadRadius(0),pad.radius);
+  assert.ok(signaturePadRadius(-8) >= pad.radius/2);
+  assert.ok(signaturePadRadius(-8) < signaturePadRadius(-1));
+  assert.ok(signaturePadRadius(-1) < signaturePadRadius(0));
+  assert.ok(signaturePadRadius(1) > signaturePadRadius(0));
+  assert.equal(signaturePadRadius(0),pad.radius);
 });
 
 const testPage = {width:200,height:240};

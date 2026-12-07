@@ -13,6 +13,7 @@
     "allow-list-saved-signatures",
     "allow-use-saved-signature",
     "allow-delete-saved-signature",
+    "allow-rename-saved-signature",
     "allow-adjust-signature-image",
     "allow-create-signature-asset",
     "allow-preview-signature-asset",

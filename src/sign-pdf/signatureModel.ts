@@ -4,20 +4,19 @@ export const pad = {width:640, height:220, radius:1.65, maxStrokes:64, maxPoints
 export const maxSignatures = 8;
 export const maxWeight = 8;
 export const weightStepPercent = 0.05;
-export function signaturePadRadius(weight:number, strokes:Stroke[]) {
-  const xs = strokes.flatMap(stroke => stroke.points.map(point => point.x));
-  const gutter = pad.radius + 652 * (weightStepPercent / 100) * maxWeight + 1;
-  const width = (xs.length ? Math.max(...xs) - Math.min(...xs) : 0) + 2 * gutter;
-  const step = width * weightStepPercent / 100;
+export function signaturePadRadius(weight:number) {
+  const step = 652 * weightStepPercent / 100;
   return pad.radius + weight * (weight < 0 ? Math.min(step,pad.radius/(2*maxWeight)) : step);
 }
 export type Point = {x:number; y:number};
 export type Stroke = {color:Color; points:Point[]};
-export type Asset = {id:number; width:number; height:number; isImage:boolean; initialWeight:number};
+export type Asset = {id:number; width:number; height:number; isImage:boolean; initialWeight:number; initialInk?:SignatureInk};
 export type SignatureInk = Color | null;
-export const initialInk = (asset:Asset):SignatureInk => asset.isImage ? 'black' : null;
+export const initialInk = (asset:Asset):SignatureInk => asset.isImage ? (asset.initialInk === undefined ? 'black' : asset.initialInk) : null;
 export type Placement = Point & {assetId:number; page:number; width:number; weight:number; ink:SignatureInk; angle:number};
 export type Signature = Placement & {id:number; asset:Asset};
+export const resetSignatureStyle = (asset:Asset):Pick<Placement,'weight'|'angle'|'ink'> =>
+  ({weight:0,angle:0,ink:asset.isImage ? 'black' : null});
 export type Corner = 'nw' | 'ne' | 'sw' | 'se';
 export const signatureTabs = ['saved','draw','upload'] as const;
 export type SignatureTab = typeof signatureTabs[number];

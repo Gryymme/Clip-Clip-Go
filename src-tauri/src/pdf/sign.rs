@@ -1,5 +1,9 @@
 use super::*;
-use std::{fs::File, os::windows::fs::OpenOptionsExt};
+use std::{
+    fs::File,
+    io::{Read, Seek, SeekFrom},
+    os::windows::fs::OpenOptionsExt,
+};
 
 mod arial;
 pub mod drawing;
@@ -345,7 +349,36 @@ pub fn export(
     let _serial = SERIAL.lock().unwrap();
     control.check()?;
     if boxes.is_empty() && signatures.is_empty() && drawings.is_empty() {
-        return Err("Add text, a signature, or a drawing before exporting.".into());
+        // With all overlays removed, publish an exact copy through the same
+        // collision checks and staging path as any other Sign PDF export.
+        stage("Writing edited PDF…");
+        let mut output = stage_output(input, chosen, OutputFormat::Pdf, control)?;
+        let mut file = output.file.take().ok_or("Missing PDF staging handle.")?;
+        let mut source = source.try_clone().map_err(err)?;
+        source.seek(SeekFrom::Start(0)).map_err(err)?;
+        let limit = MAX_PDF + 1;
+        let mut source = source.take(limit);
+        let mut buffer = vec![0; 64 * 1024];
+        loop {
+            control.check()?;
+            let size = source.read(&mut buffer).map_err(err)?;
+            if size == 0 {
+                break;
+            }
+            file.write_all(&buffer[..size]).map_err(err)?;
+        }
+        file.sync_all().map_err(err)?;
+        drop(file);
+        stage("Validating edited PDF…");
+        if source.limit() == 0
+            || load(library()?, &output.path)?.pages().len() as usize != info.pages.len()
+        {
+            return Err("The PDF copy could not be validated. No PDF was published.".into());
+        }
+        control.check()?;
+        stage("Publishing edited PDF…");
+        control.check()?;
+        return output.publish();
     }
     signature::validate(signatures, info)?;
     drawing::validate(drawings, info)?;

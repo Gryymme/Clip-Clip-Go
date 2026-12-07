@@ -1,4 +1,4 @@
-import {useEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent, type RefObject} from 'react';
+import {useEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent, type RefObject, type ReactNode} from 'react';
 import {invoke, isTauri} from '@tauri-apps/api/core';
 import {listen} from '@tauri-apps/api/event';
 import {insideDrop} from '../converter/drop';
@@ -11,7 +11,11 @@ import {drawAction, emptyHistory, maxWeight, pad, signaturePadRadius, signatureT
 
 type ImagePreview = {id:number; preview:string|null; issue:string|null};
 type UploadAnswer = {kind:'ready'; image:ImagePreview} | {kind:'unsupported'} | {kind:'rejected'; issue:string};
+type ImageStyle = {sensitivity:Sensitivity; weight:number; ink:Color|null};
+const defaultImageStyle:ImageStyle = {sensitivity:'standard',weight:0,ink:'black'};
+const imageHistoryLimit = 32;
 type DropEvent = {kind:'over' | 'leave' | 'drop'; position:Point|null; token:number|null};
+const drawColors = ['black','blue','green','red'] as const;
 const tabInfo = {saved:['bookmark','Saved'], draw:['signature','Draw'], upload:['upload','Upload image']} as const;
 const message = (cause:unknown) => typeof cause === 'string' ? cause : 'Could not process the signature. Try again.';
 
@@ -24,46 +28,94 @@ function StrokeInk({stroke,radius}:{stroke:Stroke; radius:number}) {
       fill="none" stroke={color} strokeWidth={radius * 2} strokeLinecap="round" strokeLinejoin="round" />;
 }
 
-export function SignatureUploadPanel({image,pending,dropArea,dropOver,upload,invalidDrop}:{
-  image?:ImagePreview; pending:boolean; dropArea:RefObject<HTMLDivElement | null>; dropOver:boolean;
-  upload:() => void; invalidDrop:() => void;
+function SignatureStyle({ink,weight,disabled,includeOriginal,choose,resize}:{
+  ink:Color|null; weight:number; disabled:boolean; includeOriginal:boolean;
+  choose:(ink:Color|null)=>void; resize:(weight:number)=>void;
 }) {
-  return <div className="signature-upload-area" ref={dropArea} data-drag-over={dropOver}
+  const width = signaturePadRadius(weight) * 2;
+  return <div className="signature-draw-style">
+    <div className="signature-colors" role="group" aria-label="Ink color">
+      {drawColors.map(color => <button key={color} type="button" className="sign-tool-button"
+        aria-label={color[0].toUpperCase() + color.slice(1)} aria-pressed={ink === color} disabled={disabled}
+        onClick={() => choose(color)}><span className="sign-color-sample" style={{background:colors[color]}} /></button>)}
+      {includeOriginal && <button type="button" className="sign-tool-button signature-original-color" aria-label="Original color" title="Original color"
+        aria-pressed={ink === null} disabled={disabled} onClick={() => choose(null)}>Original color</button>}
+    </div>
+    <div className="signature-draw-weight">
+      <input type="range" aria-label="Signature stroke weight" min={-maxWeight} max={maxWeight} step={1}
+        value={weight} aria-valuetext={weight === 0 ? 'Original' : Math.abs(weight) + ' steps ' + (weight < 0 ? 'thinner' : 'thicker')}
+        disabled={disabled} onChange={event => resize(event.currentTarget.valueAsNumber)} />
+      <svg className="signature-width-sample" viewBox="0 0 48 24" aria-hidden="true" style={{'--sample-width':width} as CSSProperties}>
+        <path data-black-sample={ink === 'black'} d="M5 15 C18 2 26 24 43 10" fill="none"
+          stroke={ink ? colors[ink] : 'currentColor'} strokeWidth={width} strokeLinecap="round" />
+      </svg>
+    </div>
+  </div>;
+}
+
+function SignatureActions({undo,redo,children}:{undo?:()=>void;redo?:()=>void;children:ReactNode}) {
+  return <div className="signature-draw-actions">
+    <button type="button" className="button button-secondary" aria-label="Undo stroke" title="Undo" disabled={!undo}
+      onClick={undo}><Icon name="undo" /></button>
+    <button type="button" className="button button-secondary" aria-label="Redo stroke" title="Redo" disabled={!redo}
+      onClick={redo}><Icon name="redo" /></button>
+    {children}
+  </div>;
+}
+
+export function SignatureUploadPanel({image,pending,dropArea,dropOver,upload,invalidDrop,
+  ink='black',weight=0,choose=()=>{},resize=()=>{},undo,redo}:{
+  image?:ImagePreview; pending:boolean; dropArea:RefObject<HTMLDivElement | null>; dropOver:boolean;
+  upload:() => void; invalidDrop:() => void; ink?:Color|null; weight?:number; choose?:(ink:Color|null)=>void;
+  resize?:(weight:number)=>void; undo?:()=>void; redo?:()=>void;
+}) {
+  return <div className="signature-method-box signature-upload-box" ref={dropArea} data-drag-over={dropOver}
     onDragOver={event => event.preventDefault()}
     onDrop={event => {
       event.preventDefault();
       if (!pending && !Array.from(event.dataTransfer.types).includes('Files')) invalidDrop();
     }}>
-    {image?.preview
-      ? <img className="signature-upload-preview" src={image.preview} alt="Extracted signature on a transparency grid" />
-      : <div className="signature-upload-prompt">
+    {image?.preview ? <>
+      <SignatureStyle ink={ink} weight={weight} disabled={pending} includeOriginal choose={choose} resize={resize} />
+      <div className="signature-pad signature-image-pad">
+        <img className="signature-upload-preview" src={image.preview} alt="Extracted signature" />
+        <span>Signature preview</span>
+      </div>
+      <SignatureActions undo={undo} redo={redo}>
+        <button type="button" className="button button-secondary" disabled={pending} onClick={upload}>Replace image</button>
+      </SignatureActions>
+    </> : <div className="signature-upload-area">
+      <div className="signature-upload-prompt">
         <button type="button" className="button button-primary" disabled={pending} onClick={upload}>Upload image</button>
         <p className="field-help">Or drop images here. Choose a still image up to 8 MiB, one million pixels and 2,048 pixels per side.</p>
-      </div>}
+      </div>
+    </div>}
   </div>;
 }
 
-export function SignatureUploadActions({sensitivity,pending,adjust,help,replace}:{
-  sensitivity:Sensitivity; pending:boolean; adjust:(value:Sensitivity)=>void; help:()=>void; replace?:()=>void;
+export function SignatureUploadActions({sensitivity,pending,adjust,help}:{
+  sensitivity:Sensitivity; pending:boolean; adjust:(value:Sensitivity)=>void; help:()=>void;
 }) {
-  return <>
-    <label className="signature-sensitivity"><span>Background removal</span>
-      <select value={sensitivity} disabled={pending} onChange={event => adjust(event.currentTarget.value as Sensitivity)}>
-        <option value="faint">Keep faint ink</option><option value="standard">Standard</option><option value="clean">Clean edges</option>
-      </select>
-    </label>
-    <button type="button" className="button button-quiet" disabled={pending}
-      onClick={event => { event.currentTarget.focus({preventScroll:true}); help(); }}>Learn more</button>
-    {replace && <button type="button" className="button button-secondary" disabled={pending} onClick={replace}>Replace image</button>}
-  </>;
+  return <div className="signature-sensitivity">
+    <label htmlFor="signature-background">Background removal</label>
+    <button type="button" className="sign-tool-button" aria-label="Learn more about background removal" title="Learn more"
+      disabled={pending} onClick={event => { event.currentTarget.focus({preventScroll:true}); help(); }}>
+      <svg className="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" aria-hidden="true">
+        <circle cx="12" cy="12" r="9" /><path d="M9.5 9a2.5 2.5 0 1 1 4 2c-1.2 1-1.5 1.3-1.5 2.5m0 3h.01" />
+      </svg>
+    </button>
+    <select id="signature-background" value={sensitivity} disabled={pending} onChange={event => adjust(event.currentTarget.value as Sensitivity)}>
+      <option value="faint">Keep faint ink</option><option value="standard">Standard</option><option value="clean">Clean edges</option>
+    </select>
+  </div>;
 }
 
 export function BackgroundRemovalHelp({onClosed}:{onClosed:()=>void}) {
   return <AppDialog title="Background removal" onClosed={onClosed}>{() =>
     <dl className="signature-removal-help">
-      <dt>Keep faint ink</dt><dd>Try this for light strokes. It keeps strokes close in color to the paper and can leave some paper residue.</dd>
-      <dt>Standard</dt><dd>Start here for most signatures. It balances keeping ink with removing the paper background.</dd>
-      <dt>Clean edges</dt><dd>Try this if paper residue is still visible. It removes more near-background pixels and can remove faint strokes too.</dd>
+      <dt><strong>Keep faint ink</strong></dt><dd>Try this for light strokes. It keeps strokes close in color to the paper and can leave some paper residue.</dd>
+      <dt><strong>Standard</strong></dt><dd>Start here for most signatures. It balances keeping ink with removing the paper background.</dd>
+      <dt><strong>Clean edges</strong></dt><dd>Try this if paper residue is still visible. It removes more near-background pixels and can remove faint strokes too.</dd>
     </dl>
   }</AppDialog>;
 }
@@ -72,6 +124,7 @@ export default function CreateSignatureDialog({onClosed}:{onClosed:(asset?:Asset
   const [tab, setTab] = useState<SignatureTab>('saved');
   const [keyboardTab, setKeyboardTab] = useState(false);
   const [saved, setSaved] = useState<SavedKey>();
+  const [renaming,setRenaming] = useState(false);
   const [deleting, setDeleting] = useState<SavedKey>();
   const signatures = useSavedSignatures(tab === 'saved');
   const [dropOver, setDropOver] = useState(false);
@@ -81,7 +134,9 @@ export default function CreateSignatureDialog({onClosed}:{onClosed:(asset?:Asset
   const [image, setImage] = useState<ImagePreview>();
   const [showHelp, setShowHelp] = useState(false);
   const [drawWeight,setDrawWeight] = useState(0);
-  const [sensitivity, setSensitivity] = useState<Sensitivity>('standard');
+  const [imageStyle,setImageStyle] = useState(defaultImageStyle);
+  const [imageWeight,setImageWeight] = useState(0);
+  const [imageHistory,setImageHistory] = useState<{past:ImageStyle[];future:ImageStyle[]}>({past:[],future:[]});
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
   const operation = useRef(false);
@@ -228,15 +283,16 @@ export default function CreateSignatureDialog({onClosed}:{onClosed:(asset?:Asset
   function upload(token?:number) {
     void run(async () => {
       const picked = await (token === undefined
-        ? invoke<UploadAnswer|null>('pick_signature_image', {sensitivity})
-        : invoke<UploadAnswer>('read_dropped_signature_image', {token,sensitivity}));
+        ? invoke<UploadAnswer|null>('pick_signature_image', imageStyle)
+        : invoke<UploadAnswer>('read_dropped_signature_image', {token,...imageStyle}));
       if (!picked) return;
       if (picked.kind === 'unsupported') { notice.current?.display(); return; }
       if (picked.kind === 'rejected') { setError(picked.issue); return; }
       setImage(picked.image);
+      setImageHistory({past:[],future:[]});
     });
   }
-  uploadRef.current = upload;
+  uploadRef.current = token => { if (imageWeight === imageStyle.weight) upload(token); };
 
   function finishDelete(deleted:boolean) {
     if (deleted && deleting) {
@@ -247,24 +303,37 @@ export default function CreateSignatureDialog({onClosed}:{onClosed:(asset?:Asset
     setDeleting(undefined);
   }
 
-  function adjust(value:Sensitivity) {
-    if (!image) return;
-    void run(async () => {
-      const next = await invoke<ImagePreview>('adjust_signature_image', {id:image.id, sensitivity:value});
-      if (!next.preview && image.preview) {
-        setError(next.issue || 'Could not adjust the image.');
-        return;
+  async function editImage(next:ImageStyle, action:'edit'|'undo'|'redo' = 'edit') {
+    if (!image || operation.current || (next.weight === imageStyle.weight && next.ink === imageStyle.ink && next.sensitivity === imageStyle.sensitivity)) return;
+    await run(async () => {
+      try {
+        const updated = await invoke<ImagePreview>('adjust_signature_image', {id:image.id,...next});
+        if (!updated.preview) throw updated.issue || 'Could not adjust the image.';
+        setImage(updated);
+        setImageStyle(next);
+        setImageHistory(({past,future}) => action === 'undo'
+          ? {past:past.slice(0,-1),future:[imageStyle,...future]}
+          : {past:[...past,imageStyle].slice(-imageHistoryLimit),future:action === 'redo' ? future.slice(1) : []});
+        setImageWeight(next.weight);
+      } catch (cause) {
+        setImageWeight(imageStyle.weight);
+        throw cause;
       }
-      setImage(next);
-      setSensitivity(value);
     });
   }
 
-  const radius = signaturePadRadius(drawWeight,live ? [...history.strokes,live] : history.strokes);
+  const imageWeightPending = imageWeight !== imageStyle.weight;
+  useEffect(() => {
+    if (!imageWeightPending || pending) return;
+    const timer = setTimeout(() => void editImage({...imageStyle,weight:imageWeight}),140);
+    return () => clearTimeout(timer);
+  }, [imageWeightPending,imageWeight,pending]);
+
+  const radius = signaturePadRadius(drawWeight);
   const showUploadActions = tab === 'upload' && Boolean(image);
   const operationIssue = error || (tab === 'upload' ? image?.issue : undefined);
   const usable = tab === 'saved' ? Boolean(saved) : tab === 'draw' ? usableDrawing(history.strokes) : Boolean(image?.preview);
-  return <><AppDialog title="Create signature" pending={pending} onClosed={() => {
+  return <><AppDialog title="Create signature" pending={pending || renaming} onClosed={() => {
     if (image) void invoke('release_signature_resource', {id:image.id}).catch(() => {});
     onClosed(result.current);
   }}>{({close}) => <div className="signature-create">
@@ -272,32 +341,18 @@ export default function CreateSignatureDialog({onClosed}:{onClosed:(asset?:Asset
       style={{'--signature-tab':signatureTabs.indexOf(tab)} as CSSProperties}>
       {signatureTabs.map(name => <button key={name} ref={node => { tabs.current[name] = node; }}
         autoFocus={name === 'saved'} type="button" role="tab" id={'signature-tab-' + name} aria-controls={'signature-' + name}
-        aria-selected={tab === name} tabIndex={tab === name ? 0 : -1} disabled={pending || !!live}
+        aria-selected={tab === name} tabIndex={tab === name ? 0 : -1} disabled={pending || renaming || !!live || imageWeightPending}
         onClick={event => changeTab(name,event.detail === 0)} onKeyDown={selectTab}><Icon name={tabInfo[name][0]} />{tabInfo[name][1]}</button>)}
     </div></div>
     <div className="signature-dialog-body" ref={panelBody}>
     <div id="signature-saved" role="tabpanel" aria-labelledby="signature-tab-saved" hidden={tab !== 'saved'}>
-      <SavedSignatures library={signatures.library} selected={saved} disabled={pending}
-        onSelect={setSaved} reload={() => { setSaved(undefined); signatures.reload(); }} onDelete={setDeleting} />
+      <SavedSignatures library={signatures.library} selected={saved} disabled={pending || renaming}
+        onRename={signatures.rename} onRenaming={setRenaming} onSelect={setSaved} reload={() => { setSaved(undefined); signatures.reload(); }} onDelete={setDeleting} />
     </div>
-    <div className="signature-draw-panel" id="signature-draw" role="tabpanel" aria-labelledby="signature-tab-draw" hidden={tab !== 'draw'}>
-      <div className="signature-draw-style">
-      <div className="signature-colors" role="group" aria-label="Ink color">
-        {(Object.keys(colors) as Color[]).map(ink => <button key={ink} type="button" className="sign-tool-button"
-          aria-label={ink.charAt(0).toUpperCase() + ink.slice(1)} aria-pressed={ink === color} disabled={pending || !!live}
-          onClick={() => setColor(ink)}><span className="sign-color-sample" style={{background:colors[ink]}} /></button>)}
-      </div>
-        <div className="signature-draw-weight">
-          <input type="range" aria-label="Signature stroke weight" min={-maxWeight} max={maxWeight} step={1}
-            value={drawWeight} aria-valuetext={drawWeight === 0 ? 'Original' : Math.abs(drawWeight) + ' steps ' + (drawWeight < 0 ? 'thinner' : 'thicker')}
-            disabled={pending || !!live} onChange={event => setDrawWeight(event.currentTarget.valueAsNumber)} />
-          <svg className="signature-width-sample" viewBox="0 0 48 24" aria-hidden="true"
-            style={{'--sample-width':radius * 2} as CSSProperties}>
-            <path d="M5 15 C18 2 26 24 43 10" fill="none" stroke={colors[color]} strokeWidth={radius * 2} strokeLinecap="round" />
-          </svg>
-        </div>
-      </div>
-      <div className="signature-pad" data-white-ink={color === 'white' || history.strokes.some(stroke => stroke.color === 'white')}>
+    <div className="signature-method-box signature-draw-panel" id="signature-draw" role="tabpanel" aria-labelledby="signature-tab-draw" hidden={tab !== 'draw'}>
+      <SignatureStyle ink={color} weight={drawWeight} disabled={pending || !!live} includeOriginal={false}
+        choose={ink => { if (ink) setColor(ink); }} resize={setDrawWeight} />
+      <div className="signature-pad">
         <svg viewBox="0 0 640 220" aria-label="Signature drawing area" role="img"
           onPointerDown={start} onPointerMove={draw} onPointerUp={finish} onPointerCancel={finish} onLostPointerCapture={finish}>
           {history.strokes.map((stroke,index) => <StrokeInk key={index} stroke={stroke} radius={radius} />)}
@@ -305,36 +360,38 @@ export default function CreateSignatureDialog({onClosed}:{onClosed:(asset?:Asset
         </svg>
         <span aria-hidden="true">Draw here</span>
       </div>
-      <div className="signature-draw-actions">
-        <button type="button" className="button button-secondary" aria-label="Undo stroke" title="Undo" disabled={pending || !!live || !history.past.length}
-          onClick={() => setHistory(value => drawAction(value,'undo'))}><Icon name="undo" /></button>
-        <button type="button" className="button button-secondary" aria-label="Redo stroke" title="Redo" disabled={pending || !!live || !history.future.length}
-          onClick={() => setHistory(value => drawAction(value,'redo'))}><Icon name="redo" /></button>
+      <SignatureActions
+        undo={!pending && !live && history.past.length ? () => setHistory(value => drawAction(value,'undo')) : undefined}
+        redo={!pending && !live && history.future.length ? () => setHistory(value => drawAction(value,'redo')) : undefined}>
         <button type="button" className="button button-secondary" disabled={pending || !!live || !history.strokes.length}
           onClick={() => setHistory(value => drawAction(value,'clear'))}>Clear</button>
-      </div>
+      </SignatureActions>
       {(history.strokes.length >= pad.maxStrokes || history.strokes.reduce((sum, stroke) => sum + stroke.points.length, 0) >= pad.maxPoints) &&
         <p className="field-help" role="status">Drawing limit reached. Undo a stroke or clear the pad to continue.</p>}
     </div>
     <div id="signature-upload" role="tabpanel" aria-labelledby="signature-tab-upload" hidden={tab !== 'upload'}>
       <SignatureUploadPanel image={image} pending={pending} dropArea={dropArea}
-        dropOver={dropOver} upload={() => upload()}
+        dropOver={dropOver} upload={() => { if (!imageWeightPending) upload(); }}
+        ink={imageStyle.ink} weight={imageWeight} resize={setImageWeight}
+        choose={ink => { if (!imageWeightPending) void editImage({...imageStyle,ink}); }}
+        undo={!pending && !imageWeightPending && imageHistory.past.length ? () => void editImage(imageHistory.past[imageHistory.past.length-1],'undo') : undefined}
+        redo={!pending && !imageWeightPending && imageHistory.future.length ? () => void editImage(imageHistory.future[0],'redo') : undefined}
         invalidDrop={() => { if (!operation.current) notice.current?.display(); }} />
     </div>
     {operationIssue && <p className="selection-error" role="alert">{operationIssue}</p>}
     {pending && <p className="field-help signature-processing" role="status">Processing signature…</p>}
     </div>
     <div className="signature-create-actions" data-upload={showUploadActions}>
-      {showUploadActions && <SignatureUploadActions sensitivity={sensitivity} pending={pending} adjust={adjust}
-        help={() => setShowHelp(true)} replace={image?.preview ? () => upload() : undefined} />}
-      <button type="button" className="button button-primary" disabled={!usable || pending || !!live}
+      {showUploadActions && <SignatureUploadActions sensitivity={imageStyle.sensitivity} pending={pending || imageWeightPending}
+        adjust={sensitivity => void editImage({...imageStyle,sensitivity})} help={() => setShowHelp(true)} />}
+      <button type="button" className="button button-primary" disabled={!usable || pending || renaming || !!live || (tab === 'upload' && imageWeightPending)}
         onClick={() => void run(async () => {
           if (tab === 'saved') {
             if (!saved) return;
             result.current = await invoke<Asset>('use_saved_signature',{key:saved});
           } else {
-            const input = tab === 'draw' ? {kind:'draw', strokes:history.strokes} : {kind:'image', id:image?.id, sensitivity};
-            result.current = await invoke<Asset>('create_signature_asset', {input,weight:tab === 'draw' ? drawWeight : 0});
+            const input = tab === 'draw' ? {kind:'draw', strokes:history.strokes} : {kind:'image', id:image?.id, sensitivity:imageStyle.sensitivity, ink:imageStyle.ink};
+            result.current = await invoke<Asset>('create_signature_asset', {input,weight:tab === 'draw' ? drawWeight : imageStyle.weight});
           }
           close();
         })}>{tab === 'saved' ? 'Use signature' : 'Create'}</button>
@@ -343,6 +400,8 @@ export default function CreateSignatureDialog({onClosed}:{onClosed:(asset?:Asset
     <div ref={toast} className="signature-upload-notice" popover="manual" aria-hidden="true">File not supported</div>
   </div>}</AppDialog>
     {showHelp && <BackgroundRemovalHelp onClosed={() => setShowHelp(false)} />}
-    {deleting && <DeleteSavedSignatureDialog signature={deleting} onClosed={finishDelete} />}
+    {deleting && <DeleteSavedSignatureDialog signature={deleting}
+      name={signatures.library.listing?.cards.find(card => card.key.token === deleting.token)?.name}
+      onClosed={finishDelete} />}
   </>;
 }

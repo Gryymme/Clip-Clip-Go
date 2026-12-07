@@ -19,6 +19,9 @@ use windows_sys::Win32::{
 const CAPACITY: u8 = 24;
 const MAGIC_V1: &[u8; 6] = b"CCGS\x01\0";
 const MAGIC: &[u8; 6] = b"CCGS\x02\0";
+const MAGIC_NAMED: &[u8; 6] = b"CCGS\x03\0";
+const MAX_NAME_UNITS: usize = 80;
+const MAX_NAME_BYTES: usize = MAX_NAME_UNITS * 3;
 const MAX_RECORD: usize = 5 * 1024 * 1024;
 const BROKEN: &str = "This saved signature could not be opened. Its protected file was kept.";
 const READ: &str = "Could not access saved signatures. Check access to ClipClipGO's app data.";
@@ -38,6 +41,7 @@ pub struct Key {
 #[derive(Serialize)]
 pub struct Card {
     key: Key,
+    name: String,
     preview: String,
 }
 
@@ -45,6 +49,13 @@ pub struct Card {
 pub struct Listing {
     cards: Vec<Card>,
     skipped: u8,
+}
+
+struct Record {
+    key: Key,
+    original: Original,
+    weight: i8,
+    name: Option<String>,
 }
 
 impl Library {
@@ -87,21 +98,44 @@ impl Library {
         let mut random = [0_u8; 16];
         getrandom::fill(&mut random).map_err(|_| PROTECTION)?;
         let token: String = random.iter().map(|byte| format!("{byte:02x}")).collect();
+        self.write(&Key { slot, token }, original, weight, None)
+    }
+
+    fn write(&self, key: &Key, original: &Original, weight: i8, name: Option<&str>) -> Result<()> {
         let asset = original.info(0);
         let size = if asset.is_image {
-            asset.width as usize * asset.height as usize * 4 + 64
+            asset.width as usize * asset.height as usize * 4 + 64 + MAX_NAME_BYTES
         } else {
             256 * 1024
         };
         let mut payload = Secret(Vec::with_capacity(size));
-        payload.0.extend_from_slice(MAGIC);
-        payload.0.push(slot);
-        payload.0.extend_from_slice(token.as_bytes());
+        payload
+            .0
+            .extend_from_slice(if name.is_some() { MAGIC_NAMED } else { MAGIC });
+        payload.0.push(key.slot);
+        payload.0.extend_from_slice(key.token.as_bytes());
         payload.0.push(weight as u8);
+        if let Some(name) = name {
+            payload
+                .0
+                .extend_from_slice(&(name.len() as u16).to_le_bytes());
+            payload.0.extend_from_slice(name.as_bytes());
+        }
         original.write_record(&mut payload.0)?;
         let encrypted = protect(&payload.0, true)?;
         drop(payload);
-        write_record(&self.0, &self.slot(slot), &encrypted.0)
+        write_record(&self.0, &self.slot(key.slot), &encrypted.0, name.is_some())
+    }
+
+    pub fn rename(&self, key: &Key, name: &str) -> Result<String> {
+        let name = name.trim();
+        if !valid_name(name) || name.encode_utf16().count() > 18 {
+            return Err("Use a signature name with 1 to 18 characters and no line breaks.".into());
+        }
+        let _lock = self.locked()?;
+        let record = self.match_key(key)?;
+        self.write(&record.key, &record.original, record.weight, Some(name))?;
+        Ok(name.to_owned())
     }
 
     pub fn list(&self) -> Result<Listing> {
@@ -113,12 +147,20 @@ impl Library {
                 Err(err) if err.kind() == io::ErrorKind::NotFound => continue,
                 _ => {}
             }
-            match self.read_slot(slot).and_then(|(key, original, weight)| {
-                Ok(Card {
-                    key,
-                    preview: original.library_preview(weight)?,
-                })
-            }) {
+            match self.read_slot(slot).and_then(
+                |Record {
+                     key,
+                     original,
+                     weight,
+                     name,
+                 }| {
+                    Ok(Card {
+                        name: name.unwrap_or_else(|| format!("Saved signature {}", key.slot)),
+                        key,
+                        preview: original.library_preview(weight)?,
+                    })
+                },
+            ) {
                 Ok(card) => cards.push(card),
                 Err(_) => skipped += 1,
             }
@@ -128,7 +170,8 @@ impl Library {
 
     pub fn load(&self, key: &Key) -> Result<(Original, i8)> {
         let _lock = self.locked()?;
-        self.match_key(key)
+        let record = self.match_key(key)?;
+        Ok((record.original, record.weight))
     }
 
     pub fn remove(&self, key: &Key) -> Result<()> {
@@ -138,18 +181,18 @@ impl Library {
             .map_err(|_| "Could not delete the saved signature.".into())
     }
 
-    fn match_key(&self, key: &Key) -> Result<(Original, i8)> {
+    fn match_key(&self, key: &Key) -> Result<Record> {
         if !(1..=CAPACITY).contains(&key.slot) || !valid_token(key.token.as_bytes()) {
             return Err(STALE.into());
         }
-        let (current, original, weight) = self.read_slot(key.slot)?;
-        if current.token != key.token {
+        let record = self.read_slot(key.slot)?;
+        if record.key.token != key.token {
             return Err(STALE.into());
         }
-        Ok((original, weight))
+        Ok(record)
     }
 
-    fn read_slot(&self, slot: u8) -> Result<(Key, Original, i8)> {
+    fn read_slot(&self, slot: u8) -> Result<Record> {
         let file = OpenOptions::new()
             .read(true)
             .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
@@ -171,7 +214,8 @@ impl Library {
             .filter(|token| valid_token(token))
             .ok_or(BROKEN)?;
         let legacy = plain.0.starts_with(MAGIC_V1);
-        if (!legacy && !plain.0.starts_with(MAGIC)) || plain.0[MAGIC.len()] != slot {
+        let named = plain.0.starts_with(MAGIC_NAMED);
+        if (!legacy && !named && !plain.0.starts_with(MAGIC)) || plain.0[MAGIC.len()] != slot {
             return Err(BROKEN.into());
         }
         let key = Key {
@@ -186,9 +230,35 @@ impl Library {
             (weight as i8, data)
         };
         signature::validate_weight(weight).map_err(|_| BROKEN)?;
+        let (name, record) = if named {
+            let length =
+                u16::from_le_bytes(record.get(..2).ok_or(BROKEN)?.try_into().unwrap()) as usize;
+            let bytes = record.get(2..2 + length).ok_or(BROKEN)?;
+            let name = std::str::from_utf8(bytes).map_err(|_| BROKEN)?;
+            if !valid_name(name) {
+                return Err(BROKEN.into());
+            }
+            (Some(name.to_owned()), &record[2 + length..])
+        } else {
+            (None, record)
+        };
         let original = Original::read_record(record).map_err(|_| BROKEN)?;
-        Ok((key, original, weight))
+        Ok(Record {
+            key,
+            original,
+            weight,
+            name,
+        })
     }
+}
+
+fn valid_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= MAX_NAME_BYTES
+        && name.encode_utf16().count() <= MAX_NAME_UNITS
+        && !name
+            .chars()
+            .any(|c| c.is_control() || matches!(c, '\u{2028}' | '\u{2029}'))
 }
 
 fn valid_token(token: &[u8]) -> bool {
@@ -202,7 +272,7 @@ fn plain_file(meta: &fs::Metadata) -> bool {
     meta.is_file() && meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT == 0
 }
 
-fn write_record(root: &Path, path: &Path, encrypted: &[u8]) -> Result<()> {
+fn write_record(root: &Path, path: &Path, encrypted: &[u8], overwrite: bool) -> Result<()> {
     // The only staging file ever created contains ciphertext.
     let mut temporary = tempfile::Builder::new()
         .prefix("protected-write-")
@@ -212,7 +282,11 @@ fn write_record(root: &Path, path: &Path, encrypted: &[u8]) -> Result<()> {
         .write_all(encrypted)
         .and_then(|_| temporary.as_file().sync_all())
         .map_err(|_| WRITE)?;
-    temporary.persist_noclobber(path).map_err(|_| WRITE)?;
+    if overwrite {
+        temporary.persist(path).map_err(|_| WRITE)?;
+    } else {
+        temporary.persist_noclobber(path).map_err(|_| WRITE)?;
+    }
     Ok(())
 }
 

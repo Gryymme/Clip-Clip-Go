@@ -112,6 +112,7 @@ fn main() {
             signatures::list_saved_signatures,
             signatures::use_saved_signature,
             signatures::delete_saved_signature,
+            signatures::rename_saved_signature,
             signatures::adjust_signature_image,
             signatures::create_signature_asset,
             signatures::preview_signature_asset,

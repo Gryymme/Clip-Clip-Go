@@ -20,6 +20,8 @@ export interface TextBox {
 }
 export type DraftBox = Omit<TextBox, 'id'>;
 export const textDefaults = {text:'', color:'black', sizePx:16, spacingPx:0, lineSpacing:1.4, bold:false, italic:false} as const;
+export const resetTextStyle = ():Pick<TextBox,'color'|'sizePx'> =>
+  ({color:textDefaults.color,sizePx:textDefaults.sizePx});
 export const fontIndex = (box: Pick<TextBox, 'bold' | 'italic'>) => Number(box.bold) + 2 * Number(box.italic);
 export function pageClickAction(hitPage:boolean, selected:boolean, placing:boolean) {
   if (!hitPage) return 'ignore';

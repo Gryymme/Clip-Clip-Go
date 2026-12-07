@@ -3,9 +3,10 @@ import {invoke} from '@tauri-apps/api/core';
 import Icon from '../components/Icon';
 import SignatureWeight from './SignatureWeight';
 import {useAnchoredToolbar} from './useAnchoredToolbar';
-import {colors, type Color, type PageSize} from './model';
-import {draggedRotation, movementKey, normalizedRotation, positionSignature, resizeSignature,
-  rotationStep, signatureCenter, signatureInkClip, type Corner, type Point, type Signature, type SignatureInk} from './signatureModel';
+import type {Color, PageSize} from './model';
+import {AnnotationColorButton, AnnotationColors, retainCaret} from './AnnotationColor';
+import {draggedRotation, movementKey, normalizedRotation, positionSignature, resetSignatureStyle, resizeSignature,
+  rotationStep, signatureCenter, signatureInkClip, type Corner, type Point, type Signature, type Placement} from './signatureModel';
 
 const cornerLabels = {nw:'top left', ne:'top right', sw:'bottom left', se:'bottom right'} as const;
 const corners = Object.keys(cornerLabels) as Corner[];
@@ -164,32 +165,36 @@ export function SignatureBox({item,page,scale,preview,selected,disabled,select,c
   </div>;
 }
 
-export function SignatureToolbar({item,scroll,disabled,change,changeInk,remove}:{
+export function SignatureToolbar({item,scroll,disabled,change,remove}:{
   item:Signature; scroll:RefObject<HTMLDivElement|null>; disabled:boolean;
-  change:(weight:number) => void; changeInk:(ink:SignatureInk) => void; remove:() => void;
+  change:(patch:Partial<Placement>) => void; remove:() => void;
 }) {
   const toolbar = useRef<HTMLDivElement>(null);
+  const [panel,setPanel] = useState<'color'|'weight'|null>(null);
   useAnchoredToolbar(toolbar,scroll,signatureId(item.id),'.signature-corner, .signature-rotation-handle');
   return <div ref={toolbar} className="sign-text-toolbar signature-toolbar" role="group" aria-label="Signature controls"
     onKeyDown={event => {
       if (event.key === 'Escape') {
         event.preventDefault();
+        setPanel(null);
         document.getElementById(signatureId(item.id))?.focus({preventScroll:true});
       }
     }}>
     <div className="sign-toolbar-row">
-      <SignatureWeight weight={item.weight} change={change} disabled={disabled} />
+      <AnnotationColorButton label="Signature ink color" color={item.ink ?? (!item.asset.isImage ? item.asset.initialInk ?? null : null)}
+        expanded={panel === 'color'} disabled={disabled} toggle={() => setPanel(panel === 'color' ? null : 'color')} />
+      <button type="button" className="sign-tool-button" aria-label="Stroke weight" title="Stroke weight"
+        aria-expanded={panel === 'weight'} disabled={disabled} onPointerDown={retainCaret}
+        onClick={() => setPanel(panel === 'weight' ? null : 'weight')}><Icon name="lineWeight" /></button>
+      <button type="button" className="sign-tool-button" aria-label="Reset signature style" title="Reset signature style"
+        disabled={disabled} onPointerDown={retainCaret} onClick={() => change(resetSignatureStyle(item.asset))}><Icon name="reset" /></button>
       <button type="button" className="sign-tool-button sign-delete" aria-label="Delete signature" title="Delete signature"
         disabled={disabled} onClick={remove}><Icon name="trash" /></button>
     </div>
-    {item.asset.isImage && <div className="sign-toolbar-panel" role="group" aria-label="Signature ink color">
-      {(Object.keys(colors) as Color[]).map(ink => <button key={ink} type="button" className="sign-tool-button"
-        aria-label={ink.charAt(0).toUpperCase() + ink.slice(1)} title={ink.charAt(0).toUpperCase() + ink.slice(1)}
-        aria-pressed={item.ink === ink} disabled={disabled} onClick={() => changeInk(ink)}>
-        <span className="sign-color-sample" style={{background:colors[ink]}} />
-      </button>)}
-      <button type="button" className="sign-tool-button" aria-pressed={item.ink === null}
-        disabled={disabled} onClick={() => changeInk(null)}>Original color</button>
+    {panel === 'color' && <AnnotationColors label="Signature ink colors" color={item.ink} disabled={disabled}
+      choose={ink => change({ink})} original={() => change({ink:null})} />}
+    {panel === 'weight' && <div className="sign-toolbar-panel">
+      <SignatureWeight weight={item.weight} change={weight => change({weight})} disabled={disabled} />
     </div>}
   </div>;
 }

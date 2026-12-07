@@ -309,7 +309,7 @@ fn white_ink_is_preserved_in_signature_previews_and_exported_text_and_signatures
             synthetic.put_pixel(x, y, image::Rgba([37, 105, 166, 255]));
         }
     }
-    let uploaded = Arc::new(Original::Image(synthetic));
+    let uploaded = Arc::new(Original::Image(synthetic, None));
     let preview = uploaded.preview(0, Some(Color::White)).unwrap();
     let png = BASE64_STANDARD
         .decode(preview.split_once(',').unwrap().1)
@@ -409,7 +409,7 @@ fn exports_drawn_and_uploaded_signatures_at_expected_positions_with_transparency
             image.put_pixel(x, y, image::Rgba([220, 25, 35, 255]));
         }
     }
-    let raster = Arc::new(Original::Image(image));
+    let raster = Arc::new(Original::Image(image, None));
     let mut signatures: Vec<_> = (0..4)
         .map(|page| Placed {
             placement: Placement {
@@ -577,7 +577,7 @@ fn exports_center_rotated_vector_and_raster_ink_on_rotated_crops() {
             pixels.put_pixel(x, y, image::Rgba([182, 31, 45, 128]));
         }
     }
-    let raster = Arc::new(Original::Image(pixels));
+    let raster = Arc::new(Original::Image(pixels, None));
     let mut placed = Vec::new();
     for (index, angle) in [37.0, 90.0, 213.0, 315.0].into_iter().enumerate() {
         let page = index as u16;
@@ -602,7 +602,7 @@ fn exports_center_rotated_vector_and_raster_ink_on_rotated_crops() {
                 y: 33.0,
                 width: 62.0,
                 weight: -4,
-                ink: None,
+                ink: (index % 2 == 0).then_some(Color::Green),
                 angle,
             },
             original: vector.clone(),
@@ -690,12 +690,17 @@ fn exports_center_rotated_vector_and_raster_ink_on_rotated_crops() {
             unreachable!()
         };
         let (x, y) = locate(vector, 33.0 - origin.x, 16.0 - origin.y);
-        let red = after_pixels.get_pixel(x, y).0;
+        let ink = after_pixels.get_pixel(x, y).0;
+        let expected = if index % 2 == 0 {
+            [34, 123, 33]
+        } else {
+            [197, 37, 23]
+        };
         assert!(
-            red.iter()
-                .zip([197, 37, 23])
+            ink.iter()
+                .zip(expected)
                 .all(|(actual, expected)| actual.abs_diff(expected) < 8),
-            "vector at ({x},{y}) on page {index}: {red:?}"
+            "vector at ({x},{y}) on page {index}: {ink:?}"
         );
     }
 }

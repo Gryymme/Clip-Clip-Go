@@ -1,5 +1,6 @@
 use super::*;
 use crate::pdf::sign::signature::{drawing, Placement};
+use crate::pdf::sign::Color;
 use image::{Rgba, RgbaImage};
 use std::sync::Arc;
 
@@ -28,7 +29,37 @@ fn protected_records_restore_across_processes_and_deletion_leaves_placed_ink() {
     library.insert(&art, -3).unwrap();
     let mut pixels = RgbaImage::new(30, 32);
     pixels.put_pixel(12, 14, Rgba([27, 104, 183, 165]));
-    library.insert(&Original::Image(pixels), 4).unwrap();
+    library
+        .insert(&Original::Image(pixels, Some(Color::Blue)), 4)
+        .unwrap();
+    let cards_before = library.list().unwrap().cards;
+    let image_key = &cards_before[1].key;
+    assert_eq!(cards_before[1].name, "Saved signature 2");
+    assert!(library.rename(image_key, "  ").is_err());
+    assert!(library.rename(image_key, &"💠".repeat(41)).is_err());
+    let (original, weight) = library.load(image_key).unwrap();
+    let legacy_name = "Previously saved long signature name";
+    library
+        .write(image_key, &original, weight, Some(legacy_name))
+        .unwrap();
+    assert_eq!(library.list().unwrap().cards[1].name, legacy_name);
+    assert!(library.rename(image_key, "1234567890123456789").is_err());
+    assert_eq!(library.list().unwrap().cards[1].name, legacy_name);
+    let name = "審査 – Approved";
+    assert_eq!(
+        library.rename(image_key, &format!(" {name} ")).unwrap(),
+        name
+    );
+    let renamed = library.list().unwrap().cards.pop().unwrap();
+    assert_eq!(renamed.key.token, image_key.token);
+    assert_eq!(renamed.key.slot, image_key.slot);
+    assert_eq!(renamed.preview, cards_before[1].preview);
+    assert_eq!(renamed.name, name);
+    let image_ciphertext = fs::read(library.slot(2)).unwrap();
+    assert!(!image_ciphertext
+        .windows(name.len())
+        .any(|part| part == name.as_bytes()));
+    assert!(library.load(image_key).is_ok());
     let encrypted = fs::read(library.slot(1)).unwrap();
     assert!(!encrypted.starts_with(MAGIC));
     assert!(!encrypted.windows(6).any(|chunk| chunk == b"13.625"));
@@ -48,6 +79,7 @@ fn protected_records_restore_across_processes_and_deletion_leaves_placed_ink() {
     assert_eq!(cards[0].preview, preview);
     let (placed, weight) = library.load(&cards[0].key).unwrap();
     assert_eq!(weight, -3);
+    assert!(placed.info(0).initial_ink == Some(Color::Red));
     let owner = super::super::Assets::reopen(&[signature::Placed {
         placement: Placement {
             asset_id: 1,
@@ -98,9 +130,12 @@ fn library_restart_child() {
         listing.cards[0].preview,
         drawn().library_preview(-3).unwrap()
     );
+    assert_eq!(listing.cards[1].name, "審査 – Approved");
     let (image, weight) = library.load(&listing.cards[1].key).unwrap();
     assert_eq!(weight, 4);
-    let Original::Image(image) = &image else {
+    assert!(image.info(0).initial_ink == Some(Color::Blue));
+    assert_eq!(listing.cards[1].preview, image.library_preview(4).unwrap());
+    let Original::Image(image, _) = &image else {
         panic!("signature kind changed");
     };
     assert_eq!(image.get_pixel(12, 14).0, [27, 104, 183, 165]);
@@ -115,7 +150,9 @@ fn older_protected_records_keep_the_original_default() {
     plain
         .0
         .extend_from_slice(b"0123456789abcdef0123456789abcdef");
+    let tag = plain.0.len();
     drawn().write_record(&mut plain.0).unwrap();
+    plain.0[tag] = 0;
     let encrypted = protect(&plain.0, true).unwrap();
     fs::write(library.slot(1), &encrypted.0).unwrap();
     let listing = library.list().unwrap();
@@ -137,7 +174,7 @@ fn corrupt_records_are_retained_and_failed_write_does_not_clobber() {
     library.insert(&art, 0).unwrap();
     let slot = library.slot(1);
     let ciphertext = fs::read(&slot).unwrap();
-    assert!(write_record(dir.path(), &slot, b"test ciphertext placeholder").is_err());
+    assert!(write_record(dir.path(), &slot, b"test ciphertext placeholder", false).is_err());
     assert_eq!(fs::read(&slot).unwrap(), ciphertext);
     fs::write(&slot, b"damaged protected record").unwrap();
     let listing = library.list().unwrap();
@@ -146,7 +183,7 @@ fn corrupt_records_are_retained_and_failed_write_does_not_clobber() {
     library.insert(&art, 0).unwrap();
     assert_eq!(library.list().unwrap().cards.len(), 1);
     assert_eq!(fs::read(&slot).unwrap(), b"damaged protected record");
-    assert!(write_record(&dir.path().join("missing"), &slot, &ciphertext).is_err());
+    assert!(write_record(&dir.path().join("missing"), &slot, &ciphertext, false).is_err());
 }
 
 #[test]
