@@ -1,20 +1,19 @@
 import {useState} from 'react';
-import {invoke} from '@tauri-apps/api/core';
 import {queue,useQueue} from './session';
-import {type Entry,type Status} from './scheduler';
+import type {Entry} from './scheduler';
 import {QueueView} from './JobList';
+import {openQueueOutput,outputOpenError} from './OutputActions';
 export {QueueView} from './JobList';
-const labels:Record<Status,string>={waiting:'Waiting',running:'Running',cancelling:'Cancelling',completed:'Completed',failed:'Failed',cancelled:'Cancelled'};
 export function QueueNotice({entry}:{entry:Entry}) {
   if (entry.status !== 'waiting') return null;
-  return <p className="field-help queue-notice" role="status">{entry.type} · {entry.title} · {labels[entry.status]}. Added to Queue. You can keep configuring tasks.</p>;
+  return <p className="field-help queue-notice" role="status">Added to Queue.</p>;
 }
 export default function Queue() {
   const entries = useQueue();
   const [actionError, setActionError] = useState<string>();
   function open(entry:Entry, folder:boolean) {
     setActionError(undefined);
-    void invoke('open_queue_output', {path:entry.destination, folder}).catch(() => setActionError('The saved output or its Windows file association is unavailable. Check the destination path.'));
+    void openQueueOutput(entry, folder).catch(() => setActionError(outputOpenError));
   }
   return <QueueView entries={entries} cancel={id => queue.cancel(id)} move={(id, direction) => queue.move(id, direction)} remove={id => queue.remove(id)} clear={() => queue.clearFinished()} open={open} actionError={actionError}/>;
 }

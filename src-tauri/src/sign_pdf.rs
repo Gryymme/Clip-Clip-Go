@@ -42,6 +42,7 @@ struct EditorDocument {
     ready: AtomicBool,
     rendering: AtomicBool,
     staging: AtomicBool,
+    return_to_main: AtomicBool,
     signatures: signatures::Assets,
 }
 
@@ -171,7 +172,9 @@ fn check_window(window: &WebviewWindow, label: &str) -> Result<()> {
 }
 
 fn bring_forward(window: &WebviewWindow) {
-    let _ = window.unminimize();
+    if window.is_minimized().unwrap_or(true) {
+        let _ = window.unminimize();
+    }
     let _ = window.set_focus();
 }
 
@@ -212,8 +215,15 @@ pub fn window_event(window: &tauri::Window, event: &tauri::WindowEvent) {
         }
         tauri::WindowEvent::DragDrop(event) => signatures::drag_drop(window, event),
         tauri::WindowEvent::Destroyed => {
-            window.state::<Runtime>().document.lock().unwrap().take();
-            announce(window.app_handle());
+            let app = window.app_handle();
+            let document = window.state::<Runtime>().document.lock().unwrap().take();
+            announce(app);
+            if document.is_some_and(|doc| doc.return_to_main.load(Ordering::SeqCst)) {
+                if let Some(main) = app.get_webview_window("main") {
+                    // Restore focus after Windows finishes destroying the editor.
+                    let _ = app.run_on_main_thread(move || bring_forward(&main));
+                }
+            }
         }
         _ => {}
     }
@@ -290,6 +300,7 @@ pub async fn open_sign_pdf(window: WebviewWindow, input_path: String) -> Result<
         ready: AtomicBool::new(false),
         rendering: AtomicBool::new(false),
         staging: AtomicBool::new(false),
+        return_to_main: AtomicBool::new(false),
         signatures: assets,
     }));
     let opened = WebviewWindowBuilder::new(&app, LABEL, WebviewUrl::App("sign-pdf.html".into()))
@@ -400,8 +411,21 @@ pub async fn stage_sign_pdf_draft(
     drawings: Vec<PageStroke>,
 ) -> Result<()> {
     check_window(&window, LABEL)?;
-    let app = window.app_handle().clone();
-    let doc = document(&app)?;
+    let app = window.app_handle();
+    let result = stage_editor_draft(app, boxes, signatures, drawings).await;
+    if let Err(error) = &result {
+        let _ = app.emit_to("main", "sign-pdf-stage-failed", error);
+    }
+    result
+}
+
+async fn stage_editor_draft(
+    app: &tauri::AppHandle,
+    boxes: Vec<TextBox>,
+    signatures: Vec<Placement>,
+    drawings: Vec<PageStroke>,
+) -> Result<()> {
+    let doc = document(app)?;
     if doc.staging.swap(true, Ordering::SeqCst) {
         return Err("The PDF draft is already being staged.".into());
     }
@@ -428,7 +452,7 @@ pub async fn stage_sign_pdf_draft(
         .drafts
         .stage(doc.source.clone(), boxes, placed, drawings);
     drop(active);
-    announce(&app);
+    announce(app);
     Ok(())
 }
 
@@ -598,13 +622,16 @@ pub fn cancel_sign_pdf_save(window: WebviewWindow, ticket: u32) -> Result<()> {
 }
 
 #[tauri::command]
-pub fn close_sign_pdf(window: WebviewWindow) -> Result<()> {
+pub fn close_sign_pdf(window: WebviewWindow, return_to_main: Option<bool>) -> Result<()> {
     check_window(&window, LABEL)?;
     let doc = document(window.app_handle())?;
     if doc.staging.swap(true, Ordering::SeqCst) {
         return Err("Wait for the PDF draft to finish staging before closing.".into());
     }
+    doc.return_to_main
+        .store(return_to_main.unwrap_or(false), Ordering::SeqCst);
     window.destroy().map_err(|_| {
+        doc.return_to_main.store(false, Ordering::SeqCst);
         doc.staging.store(false, Ordering::SeqCst);
         "Could not close the PDF editor.".into()
     })

@@ -30,6 +30,11 @@ export type SelectionAction =
   | { type: 'output'; format: string }
   | { type: 'remove' };
 
+export function unsupportedFileError(name: string) {
+  const office = /\.(docx?|xlsx?|pptx?|odt|ods|odp|rtf)$/i.test(name);
+  return office ? 'Microsoft Office and OpenDocument files are not supported. Choose TXT, Markdown, HTML or PDF instead.' : `Unsupported file extension. Choose one of: ${supportedInputLabel}.`;
+}
+
 export function selectionReducer(state: SelectionState, action: SelectionAction): SelectionState {
   if (state.locked && action.type !== 'lock') return state;
   switch (action.type) {
@@ -44,8 +49,7 @@ export function selectionReducer(state: SelectionState, action: SelectionAction)
       }
       const input = identifyFile(action.file.name);
       if (!input) {
-        const office = /\.(docx?|xlsx?|pptx?|odt|ods|odp|rtf)$/i.test(action.file.name);
-        return { ...state, selecting: false, error: office ? 'Microsoft Office and OpenDocument files are not supported. Choose TXT, Markdown, HTML or PDF instead.' : `Unsupported file extension. Choose one of: ${supportedInputLabel}.` };
+        return { ...state, selecting: false, error: unsupportedFileError(action.file.name) };
       }
       return {
         file: { ...action.file, ...input },

@@ -37,7 +37,11 @@ test('pinned engine manifest and nonrecursive Tauri preparation hooks agree', as
   assert.match(manifest.archive.sha256, /^[a-f0-9]{64}$/);
   assert.ok(!manifest.archive.url.includes('latest'));
   assert.equal(manifest.source.completeCorrespondingSourceAssembled, false);
-  assert.deepEqual(config.bundle.externalBin, ['binaries/ffmpeg', 'binaries/ffprobe', 'binaries/yt-dlp', 'binaries/deno', 'binaries/clipclipgo-native-host']);
+  assert.deepEqual(config.bundle.externalBin, []);
+  for (const engine of ['ffmpeg', 'ffprobe', 'yt-dlp', 'deno']) {
+    const binary = sidecarName(engine, 'x86_64-pc-windows-msvc');
+    assert.equal(config.bundle.resources['binaries/' + binary], `runtime/${engine}.exe`);
+  }
   assert.ok(config.bundle.resources['../third-party/ffmpeg/']);
   assert.equal(config.bundle.resources['../third-party/heic/'],'notices/heic/');
   assert.equal(config.build.beforeDevCommand, 'npm run desktop:dev');

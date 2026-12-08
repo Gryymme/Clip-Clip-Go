@@ -1,4 +1,5 @@
 import {displayPath} from '../pathDisplay';
+import RemoveButton from '../components/RemoveButton';
 import {useEffect,useRef,useState} from 'react';
 
 import {invoke} from '@tauri-apps/api/core';
@@ -24,7 +25,7 @@ export default function RemoveDialog({record,onClosed}:{record:HistoryRecord;onC
  const files=record.publishedFiles??[];
  const outputs=(files.length?files.map(f=>f.path):[record.output??'Output unavailable']).map(displayPath);
 
- return <dialog ref={node} className="companion-dialog" aria-labelledby="remove-history-title"><header className="setup-dialog-heading"><h2 id="remove-history-title">Delete File</h2><button type="button" className="button button-secondary button-destructive" aria-label="Close Delete File" disabled={pending} onClick={()=>lifecycle.current?.dismiss()}><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button></header><div className="companion-dialog-content"><ul className="removal-output-list">{outputs.map(path=><li key={path}>{path}</li>)}</ul>{error&&<p role="alert" className="selection-error">{error}</p>}</div><footer className="removal-dialog-footer"><button autoFocus className="button button-secondary" disabled={pending} onClick={()=>void remove(false)}>Remove from the list</button><button className="button button-secondary button-destructive" disabled={pending||!files.length} onClick={()=>void remove(true)}>Delete file</button></footer></dialog>;
+ return <dialog ref={node} className="companion-dialog" aria-labelledby="remove-history-title"><header className="setup-dialog-heading"><h2 id="remove-history-title">Delete File</h2><button type="button" className="button button-secondary button-destructive" aria-label="Close Delete File" disabled={pending} onClick={()=>lifecycle.current?.dismiss()}><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button></header><div className="companion-dialog-content"><ul className="removal-output-list">{outputs.map(path=><li key={path}>{path}</li>)}</ul>{error&&<p role="alert" className="selection-error">{error}</p>}</div><footer className="removal-dialog-footer"><RemoveButton autoFocus label="Remove from the list" disabled={pending} onClick={()=>void remove(false)}/><button className="button button-secondary button-destructive" disabled={pending||!files.length} onClick={()=>void remove(true)}>Delete file</button></footer></dialog>;
 
 }
 

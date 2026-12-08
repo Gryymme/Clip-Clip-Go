@@ -135,11 +135,11 @@ try{
   await nav('History');await wait(200);await cdp('Emulation.setDeviceMetricsOverride',{width:480,height:740,deviceScaleFactor:1,mobile:false},sessionId);await wait(180);
   assert.equal(await run("document.querySelector('main').scrollWidth<=document.querySelector('main').clientWidth+1"),true);await shot('history-narrow-worst-case');
   const removalCalls=await run("fixture.calls.filter(c=>c.cmd==='history_delete'||c.cmd==='remove_browser_bridge'||c.cmd==='history_change'&&c.args?.change?.action==='clear').length");
-  await run("[...document.querySelector('.history-card').querySelectorAll('button')].find(b=>b.textContent==='Remove').click()");await until("document.querySelector('dialog[open]')");await wait(180);
+  await run("[...document.querySelector('.history-card').querySelectorAll('button')].find(b=>b.ariaLabel==='Remove from History').click()");await until("document.querySelector('dialog[open]')");await wait(180);
   await cdp('Input.dispatchMouseEvent',{type:'mousePressed',button:'left',clickCount:1,x:8,y:8},sessionId);await cdp('Input.dispatchMouseEvent',{type:'mouseReleased',button:'left',clickCount:1,x:8,y:8},sessionId);await until("!document.querySelector('dialog')");
   await run("document.querySelector('.section-heading-row button').click()");await until("document.querySelector('dialog[open]')");await wait(180);
   await cdp('Input.dispatchMouseEvent',{type:'mousePressed',button:'left',clickCount:1,x:8,y:8},sessionId);await cdp('Input.dispatchMouseEvent',{type:'mouseReleased',button:'left',clickCount:1,x:8,y:8},sessionId);await until("!document.querySelector('dialog')");
-  await nav('Settings');await run("[...document.querySelectorAll('button')].find(b=>b.textContent==='Remove Desktop Bridge').click()");await until("document.querySelector('dialog[open]')");await wait(180);
+  await nav('Settings');await run("[...document.querySelectorAll('button')].find(b=>b.ariaLabel==='Remove Desktop Bridge').click()");await until("document.querySelector('dialog[open]')");await wait(180);
   await cdp('Input.dispatchKeyEvent',{type:'keyDown',key:'Escape',code:'Escape',windowsVirtualKeyCode:27},sessionId);await cdp('Input.dispatchKeyEvent',{type:'keyUp',key:'Escape',code:'Escape',windowsVirtualKeyCode:27},sessionId);await until("!document.querySelector('dialog')");
   assert.equal(await run("fixture.calls.filter(c=>c.cmd==='history_delete'||c.cmd==='remove_browser_bridge'||c.cmd==='history_change'&&c.args?.change?.action==='clear').length"),removalCalls);
   for(const [mode,count] of [['demo',1],['empty',0],['one',1],['many',40]]){

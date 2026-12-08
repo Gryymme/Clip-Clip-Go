@@ -16,9 +16,17 @@ test('image pages add without losing order, reject excess/unsupported input and 
  const a=image(1),b=image(2),c=image(3);
  assert.deepEqual(addImages([a,b],[a,c]),[a,b,c]);assert.deepEqual(moveImage([a,b,c],2,-1),[a,c,b]);assert.deepEqual(moveImage([a,b,c],0,1),[b,a,c]);
  assert.deepEqual(moveImage([a],0,-1),[a]);assert.deepEqual(moveImage([],0,1),[]);
+ assert.deepEqual(moveImage([a,b,c],2,1),[a,b,c]);
  assert.throws(()=>addImages([], [{...a,name:'office.docx'}]),/still images/);
  assert.throws(()=>addImages(Array.from({length:100},(_,i)=>image(i)),[image(101)]),/100 images/);
  assert.deepEqual(addImages([a],[{...a,path:a.path.toUpperCase()}]),[a]);
+});
+test('Merge PDF uses the same order-preserving move operation for Windows paths',()=>{
+ const paths=['C:\\PDFs\\01.pdf','C:\\PDFs\\02.pdf','\\\\server\\share\\最終版.pdf'];
+ assert.deepEqual(moveImage(paths,0,-1),paths);
+ assert.deepEqual(moveImage(paths,2,-1),[paths[0],paths[2],paths[1]]);
+ assert.deepEqual(moveImage(paths,1,1),[paths[0],paths[2],paths[1]]);
+ assert.deepEqual(moveImage(paths,2,1),paths);
 });
 test('page ranges accept all/overlapping ranges and reject out-of-range, reversed and malformed values',()=>{
  for(const value of ['','1','1-3, 5','3, 1-2, 2'])assert.equal(pageRangeError(value,5),null,value);

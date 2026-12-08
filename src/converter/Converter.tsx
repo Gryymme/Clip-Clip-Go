@@ -1,16 +1,17 @@
 import Disclosure from '../components/Disclosure';
-import {displayPathText} from '../pathDisplay';
 import { useRef } from 'react';
 import type { Dispatch } from 'react';
-import { inputGroups, outputGroups, outputHelp, isTextInput } from './formats';
+import { identifyFile, inputGroups, outputGroups, outputHelp, isTextInput } from './formats';
 import { claimDrop, selectMediaFile } from './native';
-import { selectionError } from './selection';
+import { selectionError, unsupportedFileError } from './selection';
 import type { SelectionAction, SelectionState } from './selection';
 import type { ConversionController } from './useConversion';
 import { isMediaFile, isImageFile, imageOutputHelp } from './conversion';
-import { ConversionActions, EngineSetup } from './ConversionControls';
+import { ConversionAction, EngineSetup, JobStatus } from './ConversionControls';
+import RemoveButton from '../components/RemoveButton';
+import {featureResults} from '../queue/session';
 import FileSummary from './FileSummary';
-import {DropSelection,EmptySelectionCard} from './SelectionCard';
+import {DropSelection,SelectionCard} from './SelectionCard';
 
 export default function Converter({ state, dispatch, busy, conversion: c }: {
   state: SelectionState; dispatch: Dispatch<SelectionAction>; busy: { current: boolean }; conversion: ConversionController;
@@ -21,35 +22,31 @@ export default function Converter({ state, dispatch, busy, conversion: c }: {
   const textInput = file !== null && isTextInput(file.format), pdfInput = file?.format === 'pdf';
   const locked = state.locked || c.busy || c.adding;
   const inspecting = c.engineLoading || c.probing;
+  function reject(message:string) {
+    dispatch({type:'failed', message});
+    featureResults.fail('Converter', message);
+  }
   async function selectFile(paths?: string[]) {
     if (busy.current || locked || inspecting) return;
     busy.current = true; dispatch({ type: 'start' });
     try {
       let file;
       if(paths){const result=await claimDrop(paths,false);if(result.rejected.length)throw result.rejected.join(' ');file=result.files[0]??null;}else file=await selectMediaFile();
-      dispatch({ type: 'selected', file });
+      if (file && !identifyFile(file.name)) reject(unsupportedFileError(file.name));
+      else dispatch({ type: 'selected', file });
     }
-    catch (cause) { dispatch({ type: 'failed', message: typeof cause==='string'?cause:selectionError(cause) }); }
+    catch (cause) {
+      reject(typeof cause==='string'?cause:selectionError(cause));
+    }
     finally { busy.current = false; }
   }
-  function removeFile() { dispatch({ type: 'remove' }); selectButton.current?.focus(); }
+  function removeFile() { dispatch({ type: 'remove' }); requestAnimationFrame(() => selectButton.current?.focus()); }
   const chooseButton = <button className={`button ${file ? 'button-secondary' : 'button-primary'}`} type="button" ref={selectButton} disabled={locked || inspecting || selecting} onClick={() => void selectFile()}>{selecting ? 'Choosing…' : file ? 'Replace' : 'Choose file'}</button>;
-  return <div className="converter">
-    <section className="workflow-section" aria-labelledby="input-heading">
-      <h2 id="input-heading">Selected file</h2>
-      <DropSelection multiple={false} locked={locked || inspecting || selecting} onDrop={selectFile} onError={message=>{if(locked||selecting||busy.current||inspecting)return;dispatch({type:'start'});dispatch({type:'failed',message});}}>
-      {file ? <FileSummary file={file} conversion={c} actions={<>{chooseButton}<button className="button button-secondary button-destructive button-file-remove" type="button" disabled={locked || inspecting || selecting} onClick={removeFile}>Remove</button></>} />
-        : <EmptySelectionCard title="Choose a file to convert" description="Drop one file here, or choose video, audio, an image, text or PDF." actions={chooseButton} />}
-      </DropSelection>
-      <p className="sr-only" role="status">{selecting ? 'Waiting for the native file dialog.' : state.notice}</p>
-      {state.error && <p className="selection-error" role="alert">{displayPathText(state.error)}{file && ' Your previous selection is unchanged.'}</p>}
-      <Disclosure className="supported-inputs field-help"><summary>Supported formats</summary><dl>{inputGroups.map(group => <div key={group.label}><dt>{group.label}</dt><dd>{group.extensions.map(e => e.toUpperCase()).join(', ')}</dd></div>)}</dl><p>Microsoft Office and OpenDocument files are unsupported.</p></Disclosure>
-    </section>
-    <section className="workflow-section output-section" aria-labelledby="output-heading">
-      <h2 id="output-heading">Output format</h2>
+  const convertButton = <ConversionAction controller={c} label="Convert file" disabled={!c.canConvert} onStart={c.start}/>;
+  const settings = file && <section className="workflow-section output-section" aria-labelledby="output-heading">
+      <h3 id="output-heading">Output</h3>
       <label className="sr-only" htmlFor="output-format">Output format</label>
-      <select id="output-format" value={state.output} disabled={!file || selecting || locked || ((mediaInput || imageInput) && inspecting) || (mediaInput && !c.engine?.ready)} aria-describedby={(file&&state.output&&outputHelp(file.format,state.output)?"output-help ":"")+"output-availability"} onChange={e => dispatch({ type: 'output', format: e.target.value })}>
-        {!file && <option value="">Choose a file first</option>}
+      <select id="output-format" value={state.output} disabled={selecting || locked || ((mediaInput || imageInput) && inspecting) || (mediaInput && !c.engine?.ready)} aria-describedby={(state.output&&outputHelp(file.format,state.output)?"output-help ":"")+"output-availability"} onChange={e => dispatch({ type: 'output', format: e.target.value })}>
         {file && outputGroups(file.format).map(group => <optgroup key={group.label} label={group.label}>{group.formats.filter(format=>format!=='gif' || Boolean(c.media?.video && c.formats.find(item=>item.format==='gif')?.available)).map(format => {
           const available = pdfInput && c.pdf && !c.pdf.hasText ? format === 'png' || format === 'jpg' : !mediaInput || c.formats.find(item => item.format === format)?.available;
           return <option key={format} value={format} disabled={!available}>{format.toUpperCase()}{!available ? ' — unavailable' : ''}</option>;
@@ -72,8 +69,17 @@ export default function Converter({ state, dispatch, busy, conversion: c }: {
       {(textInput || imageInput) && <Disclosure className="supported-inputs field-help"><summary>Conversion details</summary>{imageInput
         ? <p>Single still images only. EXIF orientation is applied. Other metadata and ICC profiles are not copied; output uses 8-bit channels without an ICC color transform. Cancellation waits for the current processing step.</p>
         : <p>UTF-8 text is parsed locally. Raw Markdown HTML is literal; HTML scripts/styles are ignored and active objects rejected. Local images must stay inside the source folder. Missing or remote images produce an error. PDF reflows basic structure; CSS and exact layout are not retained. PDF generation supports precomposed Latin, Greek and Cyrillic where the font has glyphs; complex scripts and missing glyphs fail explicitly.</p>}</Disclosure>}
+      <Disclosure className="supported-inputs field-help"><summary>Supported formats</summary><dl>{inputGroups.map(group => <div key={group.label}><dt>{group.label}</dt><dd>{group.extensions.map(e => e.toUpperCase()).join(', ')}</dd></div>)}</dl><p>Microsoft Office and OpenDocument files are unsupported.</p></Disclosure>
+    </section>;
+  return <div className="converter">
+    <section className="workflow-section" aria-label="Converter file">
+      <DropSelection multiple={false} locked={locked || inspecting || selecting} onDrop={selectFile} onError={message=>{if(locked||selecting||busy.current||inspecting)return;dispatch({type:'start'});reject(message);}}>
+      {file ? <FileSummary file={file} conversion={c} footer={settings} actions={<>{convertButton}{chooseButton}<RemoveButton label="Remove selected file" disabled={locked || inspecting || selecting} onClick={removeFile}/></>} />
+        : <SelectionCard title="Choose or drop a file" description="Convert a video, audio file, image, or document." actions={<>{convertButton}{chooseButton}</>} />}
+      </DropSelection>
+      <p className="sr-only" role="status">{selecting ? 'Waiting for the native file dialog.' : state.notice}</p>
     </section>
     {mediaInput && <EngineSetup controller={c} selecting={selecting} />}
-    <ConversionActions controller={c} file={file} />
+    <JobStatus controller={c} />
   </div>;
 }

@@ -1,14 +1,19 @@
 import {loadedThumbnail} from './thumbnailSnapshot';
-import {useQueue, queue, submitDownload} from '../queue/session';
+import {featureResults, useQueue, queue, submitDownload} from '../queue/session';
 import {useEffect,useRef,useState} from 'react';
 import {invoke} from '@tauri-apps/api/core';
 import {nativeError} from '../converter/conversion';
 import {selectDownloadOutput,type DownloadDestination} from './destination';
-import {active,mergeJob,initialSettings,inspectionSettings,changeSettings,settingsError,urlError,contract,defaultName,type DownloadSettings,type DownloadJob,type DownloadMedia,type DownloadPlan,type Capabilities} from './model';
+import {active,mergeJob,initialSettings,inspectionSettings,changeSettings,settingsError,urlError,contract,defaultName,type DownloadSettings,type DownloadJob,type DownloadPlan,type Capabilities} from './model';
+import {sourceIsCurrent, type DownloadInspection, type InspectionSource} from './source';
 
-export function useDownloader(engineReady:boolean){
- const [url,setUrl]=useState(''),[job,setJob]=useState<DownloadJob|null>(null),[inspection,setInspection]=useState<{id:number;media:DownloadMedia}|null>(null);
- const [settings,setSettings]=useState(initialSettings),[capabilities,setCapabilities]=useState<Capabilities|null>(null),[error,setError]=useState<string|null>(null),[pending,setPending]=useState(false),[folder,setFolder]=useState<string|null>(null),[name,setName]=useState('media'),[plan,setPlan]=useState<DownloadPlan|null>(null),[planning,setPlanning]=useState(false),[planError,setPlanError]=useState<string|null>(null);
+export function useDownloader(engineReady:boolean, pendingCandidateId?:string){
+ const [url,setUrl]=useState(''),[job,setJob]=useState<DownloadJob|null>(null),[retrieved,setInspection]=useState<DownloadInspection|null>(null);
+ const request=useRef<{id:number;source:InspectionSource}|null>(null);
+ const lastHandled=useRef<number>(0);
+ const browserAttempt=useRef<string|null>(null);
+ const inspection=retrieved&&retrieved.id===job?.id&&sourceIsCurrent(retrieved.source,url,pendingCandidateId)?retrieved:null;
+ const [settings,setSettings]=useState(initialSettings),[capabilities,setCapabilities]=useState<Capabilities|null>(null),[error,setError]=useState<string|null>(null),[pending,setPending]=useState(false),[name,setName]=useState('media'),[plan,setPlan]=useState<DownloadPlan|null>(null),[planning,setPlanning]=useState(false),[planError,setPlanError]=useState<string|null>(null);
  const explicitVideoFormat=useRef<string|null>(null);
  const lock=useRef(false),initial=useRef<Promise<DownloadJob|null>|null>(null),capRequest=useRef<Promise<Capabilities>|null>(null),revision=useRef(0);
  const [plannedKey,setPlannedKey]=useState<string|null>(null);
@@ -28,12 +33,78 @@ export function useDownloader(engineReady:boolean){
  if(canonical(c.contract)!==canonical(contract)){setError('Downloader settings do not match this app version. Repair ClipClipGO.');return;}}
  setCapabilities(c);}}).catch(cause=>{if(live)setError(nativeError(cause));});return()=>{live=false;};},[engineReady]);
  useEffect(()=>{if(!active(job))return;let live=true;let timer:ReturnType<typeof setTimeout>;async function poll(){try{const next=await invoke<DownloadJob|null>('download_status');if(live){setJob(old=>mergeJob(old,next));setError(null);}}catch(cause){if(live)setError(nativeError(cause));}if(live)timer=setTimeout(poll,350);}void poll();return()=>{live=false;clearTimeout(timer);};},[job?.id,active(job)]);
- useEffect(()=>{const source=job?.browserSource;if(!source||active(job))return;let live=true;const timer=setTimeout(()=>{if(!live)return;setInspection(null);setPlan(null);setError('Browser source expired. Detect and send it again.');setJob(old=>old?.browserSource?.id===source.id?{...old,browserSource:null}:old);void invoke<DownloadJob|null>('download_status').then(next=>{if(live)setJob(old=>mergeJob(old,next));}).catch(()=>{});},Math.max(0,source.expiresAt-Date.now()));return()=>{live=false;clearTimeout(timer);};},[job?.id,job?.stage,job?.browserSource?.expiresAt]);
- useEffect(()=>{if(job?.stage==='ready'&&job.media){setInspection({id:job.id,media:job.media});setName(defaultName(job.media.title));explicitVideoFormat.current=null;setSettings(inspectionSettings(job.media));}},[job?.id,job?.stage]);
+ useEffect(()=>{
+  const candidate=job?.browserSource;
+  if(!candidate||active(job))return;
+  const timer=setTimeout(()=>{
+   setInspection(old=>old?.id===job!.id?null:old);
+   if(!pendingCandidateId||pendingCandidateId===candidate.id)setError('Browser source expired. Detect and send it again.');
+   setJob(old=>old?.id===job!.id?{...old,browserSource:null}:old);
+  },Math.max(0,candidate.expiresAt-Date.now()));
+  return()=>clearTimeout(timer);
+ },[job?.id,job?.stage,job?.browserSource?.expiresAt,pendingCandidateId]);
+ useEffect(()=>{
+  if(!job||request.current?.id!==job.id||lastHandled.current===job.id)return;
+  const {source}=request.current;
+  if(job.stage==='failed'){
+   lastHandled.current=job.id;
+   if(sourceIsCurrent(source,url,pendingCandidateId))featureResults.fail('Downloader',job.message);
+  }
+  if(job.stage==='ready'&&job.media){
+   lastHandled.current=job.id;
+   if(source.kind==='browser'&&(!job.browserSource||job.browserSource.expiresAt<=Date.now()))return;
+   setInspection({id:job.id,media:job.media,source});
+   setName(defaultName(job.media.title));explicitVideoFormat.current=null;
+   setSettings(inspectionSettings(job.media));
+  }
+ },[job?.id,job?.stage,pendingCandidateId,url]);
  const localError=inspection&&capabilities?settingsError(settings,inspection.media,capabilities.encoders):null;
- useEffect(()=>{const current=++revision.current;setPlan(null);setPlanError(null);if(!inspection||!capabilities||localError||busy)return;setPlanning(true);let live=true;const timer=setTimeout(()=>{invoke<DownloadPlan>('plan_download',{inspectionId:inspection.id,settings}).then(p=>{if(live&&current===revision.current){if(settings.mode==='video'&&!explicitVideoFormat.current&&p.recommendedFormat&&p.recommendedFormat!==settings.format){setSettings(s=>JSON.stringify(s)===JSON.stringify(settings)?{...s,format:p.recommendedFormat!}:s);return;}setPlan(p);setPlannedKey(planKey);}}).catch(cause=>{if(live&&current===revision.current)setPlanError(nativeError(cause));}).finally(()=>{if(live&&current===revision.current)setPlanning(false);});},120);return()=>{live=false;clearTimeout(timer);};},[inspection,settings,capabilities,localError,busy]);
- async function inspect(){if(lock.current||busy||otherBusy||!capabilities)return;const invalid=urlError(url);if(invalid){setError(invalid);return;}lock.current=true;setPending(true);setError(null);setInspection(null);setPlan(null);try{const next=await invoke<DownloadJob>('inspect_download',{url:url.trim()});setJob(old=>mergeJob(old,next));}catch(cause){setError(nativeError(cause));}finally{lock.current=false;setPending(false);}}
- async function inspectBrowser(id:string){if(lock.current||busy||otherBusy||!capabilities)return;lock.current=true;setPending(true);setError(null);setInspection(null);setPlan(null);try{const next=await invoke<DownloadJob>('inspect_browser_download',{id});setJob(old=>mergeJob(old,next));}catch(cause){setError(nativeError(cause));}finally{lock.current=false;setPending(false);}}
+ useEffect(()=>{
+  const current=++revision.current;
+  setPlan(null);setPlanError(null);
+  if(!inspection||!capabilities||localError||busy){setPlanning(false);return;}
+  setPlanning(true);
+  const timer=setTimeout(()=>{
+   invoke<DownloadPlan>('plan_download',{inspectionId:inspection.id,settings}).then(p=>{
+    if(current!==revision.current)return;
+    if(settings.mode==='video'&&!explicitVideoFormat.current&&p.recommendedFormat&&p.recommendedFormat!==settings.format){
+     setSettings(s=>s===settings?{...s,format:p.recommendedFormat!}:s);
+     return;
+    }
+    setPlan(p);setPlannedKey(planKey);
+   }).catch(cause=>{
+    if(current!==revision.current)return;
+    const message=nativeError(cause);
+    setPlanError(message);
+    featureResults.fail('Downloader',message,{title:inspection.media.title,source:inspection.media.source});
+   }).finally(()=>{if(current===revision.current)setPlanning(false);});
+  },120);
+  return()=>{revision.current++;clearTimeout(timer);};
+ },[inspection,settings,capabilities,localError,busy]);
+ async function inspectSource(source:InspectionSource){
+  if(lock.current||busy||otherBusy||!capabilities)return;
+  lock.current=true;
+  setPending(true);setError(null);setInspection(null);setPlan(null);
+  try{
+   const next=source.kind==='link'
+    ? await invoke<DownloadJob>('inspect_download',{url:source.url})
+    : await invoke<DownloadJob>('inspect_browser_download',{id:source.candidateId});
+   request.current={id:next.id,source};
+   setJob(old=>mergeJob(old,next));
+  }catch(cause){featureResults.fail('Downloader',nativeError(cause));}
+  finally{lock.current=false;setPending(false);}
+ }
+ function inspect(){
+  const invalid=urlError(url);
+  if(invalid){featureResults.fail('Downloader',invalid);return;}
+  return inspectSource({kind:'link',url:url.trim()});
+ }
+ const inspectBrowser=(id:string)=>inspectSource({kind:'browser',candidateId:id});
+ useEffect(()=>{
+  if(!pendingCandidateId||browserAttempt.current===pendingCandidateId||!capabilities||busy||lock.current)return;
+  browserAttempt.current=pendingCandidateId;
+  void inspectBrowser(pendingCandidateId);
+ },[pendingCandidateId,capabilities,busy]);
  function change(patch:Partial<DownloadSettings>){if(busy)return;setSettings(s=>{if(patch.format&&(patch.mode??s.mode)==='video')explicitVideoFormat.current=patch.format;const next=changeSettings(s,patch,capabilities?.encoders??[]);return patch.mode==='video'&&explicitVideoFormat.current?{...next,format:explicitVideoFormat.current}:next;});}
  async function start(){
   if(lock.current||busy||!inspection||!visiblePlan||localError)return;
@@ -42,14 +113,14 @@ export function useDownloader(engineReady:boolean){
   try{
    const selected=await selectDownloadOutput(input,(suggested,format)=>invoke<DownloadDestination|null>('choose_download_folder',{suggested,format}));
    if(!selected)return;
-   setFolder(selected.folder);setName(selected.name);
+   setName(selected.name);
    setSubmittedId(await submitDownload(selected.inspectionId,selected.settings,selected.name,selected.title,selected.source,input.thumbnail));
-  }catch(cause){setError(nativeError(cause));}finally{lock.current=false;setPending(false);}
+  }catch(cause){featureResults.fail('Downloader',nativeError(cause),input);}finally{lock.current=false;setPending(false);}
  }
  async function cancel(){
   if(active(job)){try{await invoke('cancel_download',{id:job!.id});}catch(cause){setError(nativeError(cause));}}
   else if(outputEntry)queue.cancel(outputEntry.id);
  }
- return {inspectionError:job?.stage==='failed'?job.message:null,browserSource:job?.browserSource,queueBusy,lastEntry,url,setUrl,job:visibleJob,inspection,settings,change,capabilities,error,pending,busy,otherBusy,folder,name,plan:visiblePlan,planning,planError:localError??planError,inspect,inspectBrowser,start,cancel};
+ return {browserSource:job?.browserSource,queueBusy,lastEntry,url,setUrl,job:visibleJob,inspection,settings,change,capabilities,error,pending,busy,otherBusy,plan:visiblePlan,planning,planError:localError??planError,inspect,inspectBrowser,start,cancel};
 }
 export type DownloaderController=ReturnType<typeof useDownloader>;

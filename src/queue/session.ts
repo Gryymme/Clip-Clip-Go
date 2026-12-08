@@ -7,12 +7,20 @@ import {listen} from '@tauri-apps/api/event';
 import { useSyncExternalStore } from 'react';
 import { Scheduler, type Progress, type TaskType, type Entry } from './scheduler';
 import {executeNative} from './runner';
+import {FeatureResults} from './featureResults';
 import {afterMainCommit} from '../mainStartup';
 import type { ConversionJob } from '../converter/conversion';
 import type { DownloadJob, DownloadSettings } from '../downloader/model';
 
 export const queue = new Scheduler();
-queue.subscribe(()=>retainQueueBitmaps(queue.getSnapshot().flatMap(e=>e.thumbnail?.bitmapKey?[e.thumbnail.bitmapKey]:[])));
+export const featureResults = new FeatureResults();
+function retainSessionBitmaps() {
+  const entries = [...queue.getSnapshot(), ...Object.values(featureResults.getSnapshot())];
+  retainQueueBitmaps(entries.flatMap(e => e.thumbnail?.bitmapKey ? [e.thumbnail.bitmapKey] : []));
+}
+queue.subscribe(retainSessionBitmaps);
+featureResults.subscribe(retainSessionBitmaps);
+queue.onTerminal(entry => featureResults.accept(entry));
 queue.onTerminal(entry=>{const record=recordFrom(entry);if(record&&isTauri()){const copy=record.status==='completed'?captureHistoryPreview(entry):Promise.resolve(null);const saved=history.change({action:'append',record});retainHistoryPreview(record.id,copy,saved,()=>history.getSnapshot().records.some(r=>r.id===record.id));}});
 export function useQueue() { return useSyncExternalStore(queue.subscribe, queue.getSnapshot, queue.getSnapshot); }
 export const outputBusy = () => queue.getSnapshot().some(e => e.status === 'running' || e.status === 'cancelling');

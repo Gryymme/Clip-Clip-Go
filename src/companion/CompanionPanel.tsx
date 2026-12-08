@@ -1,5 +1,6 @@
 import AppDialog from '../components/AppDialog';
 import Disclosure from '../components/Disclosure';
+import RemoveButton from '../components/RemoveButton';
 import {displayPath, displayPathText} from '../pathDisplay';
 import {useEffect,useLayoutEffect,useRef,useState} from 'react';
 import {setupDialogLifecycle} from './setupDialogLifecycle';
@@ -31,8 +32,8 @@ export function SetupDialog({controller:c,onClose}:{controller:CompanionControll
 export default function CompanionPanel({controller:c}:{controller:CompanionController}){
  const [confirm,setConfirm]=useState(false),[remove,setRemove]=useState(false);
  return <section className="workflow-section companion-panel" aria-labelledby="browser-companion-heading"><h2 id="browser-companion-heading">Browser companion</h2><p>Detect media while you play it in Chrome, then review the source here before downloading.</p><p role="status">{displayPathText(c.status.message)}</p>
- <div className="companion-actions"><button className="button button-secondary companion-guide" onClick={()=>setConfirm(true)}>Extension Installation Guide</button>{(c.status.bridgeRecovery?.kind==='current'||(!c.status.bridgeRecovery&&(c.status.bridgePresent||c.status.extensionId)))&&<button className="button button-secondary button-destructive companion-remove" onClick={()=>setRemove(true)}>Remove Desktop Bridge</button>}</div>
+ <div className="companion-actions"><button className="button button-secondary companion-guide" onClick={()=>setConfirm(true)}>Extension Installation Guide</button>{(c.status.bridgeRecovery?.kind==='current'||(!c.status.bridgeRecovery&&(c.status.bridgePresent||c.status.extensionId)))&&<RemoveButton label="Remove Desktop Bridge" onClick={()=>setRemove(true)}/>}</div>
  {confirm&&<SetupDialog controller={c} onClose={()=>setConfirm(false)}/>}
- {remove&&<AppDialog title="Remove Desktop Bridge" pending={c.pending} onClosed={()=>setRemove(false)}>{controls=><div className="companion-removal"><p>Remove ClipClipGO-owned bridge registration and files? Disconnect in the extension first. Downloads and desktop history are kept. Remove the extension separately in Chrome.</p><div className="companion-actions"><button className="button button-secondary button-destructive" disabled={c.pending} onClick={controls.dismiss}>Cancel</button><button className="button button-secondary button-destructive companion-remove" disabled={c.pending} onClick={()=>void c.remove().then(controls.close)}>Remove bridge</button></div></div>}</AppDialog>}
+ {remove&&<AppDialog title="Remove Desktop Bridge" pending={c.pending} onClosed={()=>setRemove(false)}>{controls=><div className="companion-removal"><p>Remove ClipClipGO-owned bridge registration and files? Disconnect in the extension first. Downloads and desktop history are kept. Remove the extension separately in Chrome.</p><div className="companion-actions"><button className="button button-secondary button-destructive" disabled={c.pending} onClick={controls.dismiss}>Cancel</button><RemoveButton label="Remove bridge" disabled={c.pending} onClick={()=>void c.remove().then(controls.close)}/></div></div>}</AppDialog>}
  {c.error&&!confirm&&<p className="selection-error" role="alert">{displayPathText(c.error)}</p>}<p className="field-help">Expiring links and session-protected media may fail. Cookies and Authorization are not imported.</p></section>;
 }

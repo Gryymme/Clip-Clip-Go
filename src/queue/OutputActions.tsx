@@ -1,0 +1,15 @@
+import type {Entry} from './scheduler';
+import {invoke} from '@tauri-apps/api/core';
+
+export const outputOpenError = 'The saved output or its Windows file association is unavailable. Check the destination path.';
+
+export function openQueueOutput(entry:Entry, folder:boolean) {
+  return invoke('open_queue_output', {path:entry.destination, folder});
+}
+
+export default function OutputActions({onOpen, disabled = false}:{onOpen:(folder:boolean)=>void;disabled?:boolean}) {
+  return <>
+    <button className="button button-secondary" type="button" disabled={disabled} onClick={() => onOpen(false)}>Open output</button>
+    <button className="button button-secondary" type="button" disabled={disabled} onClick={() => onOpen(true)}>Open folder</button>
+  </>;
+}

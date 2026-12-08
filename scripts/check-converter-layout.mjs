@@ -5,7 +5,7 @@ import {createElement as h} from 'react';
 import {renderToStaticMarkup as render} from 'react-dom/server';
 import {mkdir,readFile,writeFile} from 'node:fs/promises';
 import assert from 'node:assert/strict';
-const server=await createServer({server:{middlewareMode:true},appType:'custom'});
+const server=await createServer({server:{middlewareMode:true,hmr:false,ws:false,watch:null},optimizeDeps:{noDiscovery:true,include:[]},appType:'custom'});
 try {
  const {default:Converter}=await server.ssrLoadModule('/src/converter/Converter.tsx');
  const {default:ImagesToPdf}=await server.ssrLoadModule('/src/converter/ImagesToPdf.tsx');
@@ -24,12 +24,12 @@ try {
  const fixtures=[];
  function view(page,node){return render(h(Shell,{activePage:page,onNavigate:noop},node));}
  const fresh=view('Images to PDF',h(ImagesToPdf,{conversion:base,selecting:false}));
- assert.ok(fresh.includes('value="image" selected=""'));assert.ok(fresh.includes('150 DPI with no margins.'));
- const custom=view('Images to PDF',h(ImagesToPdf,{conversion:{...base,pageSize:'custom'},selecting:false}));
+ assert.ok(!fresh.includes('id="pdf-page-size"'));assert.ok(!fresh.includes('file-summary-footer'));
+ const custom=view('Images to PDF',h(ImagesToPdf,{conversion:{...base,images:[files[0]],pageSize:'custom'},selecting:false}));
  assert.ok(custom.includes('value="8.5"'));assert.ok(custom.includes('value="11"'));assert.ok(custom.includes('value="in" selected=""'));
  fixtures.push(['Custom defaults',custom]);
  for(const [name,images]of [['Images empty',[]],['Images one',[files[0]]],['Images worst case',files],['Images 100',Array.from({length:100},(_,i)=>({...files[i%3],path:files[i%3].path+`-${i}`}))]]){
-  const html=view('Images to PDF',h(ImagesToPdf,{conversion:{...base,images,pageSize:'image'},selecting:false}));assert.equal((html.match(/class="file-summary(?: file-empty)?"/g)??[]).length,images.length+1);assert.ok(html.includes('Image sized'));fixtures.push([name,html]);
+  const html=view('Images to PDF',h(ImagesToPdf,{conversion:{...base,images,pageSize:'image'},selecting:false}));assert.equal((html.match(/class="file-summary(?: file-container)?"/g)??[]).length,images.length+1);assert.equal(html.includes('Image sized'),images.length>0);if(images.length)assert.ok(html.includes('150 DPI with no margins.'));fixtures.push([name,html]);
  }
  for(const [name,extra] of [['Custom pixel page',{customSize:{...initialSize,unit:'px'},pageSizeError:null}],['Invalid custom page',{customSize:{...initialSize,width:NaN,widthDraft:''},pageSizeError:'Page dimensions must be finite.'}]]){
  const html=view('Images to PDF',h(ImagesToPdf,{conversion:{...base,...extra,images:files,pageSize:'custom'},selecting:false}));assert.ok(html.includes('custom-width'));assert.ok(html.includes('custom-height'));assert.ok(html.includes('custom-unit'));if(name==='Custom pixel page')assert.ok(html.includes('custom-dpi'));fixtures.push([name,html]);
@@ -44,8 +44,8 @@ try {
   ['Invalid range','pdf','document',{pdf:{pages:500,hasText:true},pdfPages:'501',rangeError:'Choose pages between 1 and 500.',outputIsFolder:true}],
  ]){
   const file={...files[0],format,category};const state={...initialSelection,file,output:format==='pdf'?'png':format};
-  const html=view('Converter',h(Converter,{state,dispatch:noop,busy:{current:false},conversion:{...base,...extra}}));assert.ok(html.includes('class="file-summary"'));assert.ok(html.includes('File details'));assert.ok(!html.includes('Conversion mode'));assert.ok(!html.includes('Single file'));
-  if(name==='Image fallback'){assert.ok(html.includes('No preview'));assert.ok(/<button[^>]*class="button button-primary"[^>]*>Convert file<\/button>/.test(html));}
+  const html=view('Converter',h(Converter,{state,dispatch:noop,busy:{current:false},conversion:{...base,...extra}}));assert.ok(html.includes('class="file-summary file-container"'));assert.ok(html.includes('File details'));assert.ok(!html.includes('Conversion mode'));assert.ok(!html.includes('Single file'));
+  if(name==='Image fallback'){assert.ok(html.includes('aria-label="image file"'));assert.match(html,/class="file-summary-actions"><button[^>]*class="button button-primary"[^>]*>Convert file<\/button><button[^>]*>Replace<\/button>/);}
   if(name==='Scanned PDF')assert.ok(html.includes('OCR is not supported'));
   if(name==='Invalid range')assert.ok(html.includes('aria-invalid="true"'));
   fixtures.push([name,html]);
@@ -65,7 +65,7 @@ try {
   const state={...initialSelection,file:{...files[0],name:files[0].name.replace('.png','.mp4'),format:'mp4',category:'video'},output:hasVideo?'gif':'mp4'};
   const html=view('Converter',h(Converter,{state,dispatch:noop,busy:{current:false},conversion:{...base,engine:{ready:true},gifOptions:defaultGifOptions,gifSize:gifDimensions(geometry,defaultGifOptions),setGifOptions:noop,media,formats,busy,availability:formats[0]}}));
   assert.equal(html.includes('value="gif"'),hasVideo);
-  if(hasVideo){assert.ok(html.includes('id="gif-size"'));assert.ok(html.includes('id="gif-fps"'));assert.ok(html.includes('Loops continuously'));assert.ok(html.includes('10 fps'));assert.ok(!html.includes('Audio bitrate'));}
+  if(hasVideo){assert.ok(html.includes('id="gif-size"'));assert.ok(html.includes('id="gif-fps"'));assert.ok(html.includes('GIF frame timing'));assert.ok(html.includes('10 fps'));assert.ok(!html.includes('Audio bitrate'));}
   if(name==='GIF worst case portrait')assert.ok(html.includes('270 × 480 px'));
   fixtures.push([name,html]);
  }

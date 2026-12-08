@@ -30,9 +30,24 @@ export function safeTitle(value:string){
  }).join(' ').trim();
  return Array.from(result).slice(0,300).join('');
 }
-export function savedTitle(record:{title:string;output:string|null;publishedFiles?:{path:string}[]}){
+function outputFilename(path:string|null|undefined) {
+ return path?.split(/[\\/]/).pop() || '';
+}
+function pdfOutputTitle(task:string|undefined, path:string|null|undefined) {
+ if(task!=='Images to PDF'&&task!=='Merge PDF')return '';
+ const filename=outputFilename(path), title=safeTitle(filename);
+ const extension=filename.match(/\.pdf$/i)?.[0];
+ return title&&extension&&!title.endsWith(extension)?title+extension:title;
+}
+export function jobTitle(entry:{type:string;title:string;destination?:string;historyOutput?:string}) {
+ return pdfOutputTitle(entry.type,entry.historyOutput)||pdfOutputTitle(entry.type,entry.destination)||entry.title||'Untitled task';
+}
+export function savedTitle(record:{task?:string;title:string;output:string|null;publishedFiles?:{path:string}[]}){
  const title=safeTitle(record.title??'');
+ const output=record.publishedFiles?.[0]?.path||record.output;
+ const pdfTitle=pdfOutputTitle(record.task,record.publishedFiles?.[0]?.path)||pdfOutputTitle(record.task,record.output);
+ if(pdfTitle)return pdfTitle;
  if(title!=='[redacted]'&&title)return title;
- const filename=(record.publishedFiles?.[0]?.path??record.output??'').split(/[\\/]/).pop();
+ const filename=outputFilename(output);
  return filename?safeTitle(filename)||title:title;
 }

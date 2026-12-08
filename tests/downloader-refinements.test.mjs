@@ -33,7 +33,7 @@ test('R1/R2 formatting and container edits never change selected track identity'
  for(const format of ['webm','mkv','mp4']){settings=changeSettings(settings,{format},contract.encoders.map(e=>e.id));audioTrackLabel(track);assert.equal(settings.audioTrack,track.id);}
 });
 test('feature status cards retain stages, progress, cancel and errors without active Queue summaries or empty cards',async()=>{
- const server=await createServer({server:{middlewareMode:true,hmr:false},optimizeDeps:{noDiscovery:true,include:[]},appType:'custom'});
+ const server=await createServer({server:{middlewareMode:true,hmr:false,ws:false,watch:null},optimizeDeps:{noDiscovery:true,include:[]},appType:'custom'});
  try{
   const {JobStatus}=await server.ssrLoadModule('/src/converter/ConversionControls.tsx');
   const view=controller=>render(h(JobStatus,{controller}));
@@ -50,8 +50,14 @@ test('feature status cards retain stages, progress, cancel and errors without ac
     assert.ok(!active.includes('queue-notice')&&!active.includes('See Queue for session results'));
    }
   }
-  const {ConversionActions}=await server.ssrLoadModule('/src/converter/ConversionControls.tsx');
-  assert.match(render(h(ConversionActions,{file:null,controller:{job:null,images:[],error:'Retry this failed conversion',canConvert:false}})),/role="alert"[\s\S]*Retry this failed conversion/);
+  const {FeatureResultCard}=await server.ssrLoadModule('/src/queue/FeatureResult.tsx');
+  const result={id:'result',type:'Converter',title:'Fixture',source:'C:\\Source.wav',destination:'',status:'failed',stage:'Retry this failed conversion',percent:null};
+  const failed=render(h('ul',null,h(FeatureResultCard,{entry:result})));
+  assert.match(failed,/role="alert"[^>]*>Retry this failed conversion/);
+  const completed=render(h('ul',null,h(FeatureResultCard,{entry:{...result,status:'completed',destination:'C:\\Output.flac'}})));
+  assert.match(completed,/role="status"[^>]*>Output saved/);
+ assert.match(completed,/job-card-details" hidden=""[\s\S]*C:\\Output.flac/);
+  assert.match(completed,/>Open output<\/button>/);
   const {default:Downloader,DownloadStatus}=await server.ssrLoadModule('/src/downloader/Downloader.tsx');
   const {initialSettings}=await server.ssrLoadModule('/src/downloader/model.ts');
   const controller={settings:initialSettings,url:'',folder:null,change(){},cancel(){},error:'Retry this failed download',job:{stage:'downloading',message:'Receiving selected source',percent:25,progressKind:'exact',bytes:100,total:400,speed:20},lastEntry:{status:'running',title:'Fixture',type:'Downloader'}};

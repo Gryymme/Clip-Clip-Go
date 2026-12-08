@@ -17,6 +17,7 @@ import { JobStatus } from './converter/ConversionControls';
 import { jobIsBusy } from './converter/conversion';
 import { initialSelection, selectionReducer } from './converter/selection';
 import { useConversion } from './converter/useConversion';
+import FeatureResult from './queue/FeatureResult';
 
 export default function App() {
   const [activePage, setActivePage] = useState<PageName>('History');
@@ -26,11 +27,9 @@ export default function App() {
   const signPdf = useSignPdfSelection();
   // Lives above page destinations: switching pages never resets either workflow.
   const conversion = useConversion(selection, dispatchSelection, activePage === 'Images to PDF');
-  const download = useDownloader(Boolean(conversion.engine?.ready));
   const companion=useCompanion();
-  const browserAttempt=useRef<string|null>(null);
+  const download = useDownloader(Boolean(conversion.engine?.ready),companion.status.candidate?.id);
   useEffect(()=>{if(companion.status.candidate)setActivePage('Downloader');},[companion.status.candidate?.id]);
-  useEffect(()=>{const candidate=companion.status.candidate;if(!candidate||browserAttempt.current===candidate.id||!download.capabilities||download.busy||download.otherBusy)return;browserAttempt.current=candidate.id;void download.inspectBrowser(candidate.id);},[companion.status.candidate?.id,download.capabilities,download.busy,download.otherBusy]);
   const page = pages.find(page => page.name === activePage)!;
   return <AppShell activePage={activePage} onNavigate={setActivePage}>
     {activePage === 'Downloader' ? <Downloader controller={download} companion={companion} onBrowserSetup={()=>setBrowserSetup(true)} />
@@ -43,6 +42,7 @@ export default function App() {
       : activePage === 'Settings' ? <Settings companion={companion} /> : <section className="placeholder" aria-labelledby="placeholder-title"><h2 id="placeholder-title">Not implemented yet</h2><p>{page.description}</p></section>}
     {activePage !== 'Queue' && !isConversionPage(activePage) && jobIsBusy(conversion.job) && <JobStatus controller={conversion} />}
     {activePage !== 'Queue' && activePage !== 'Downloader' && downloadActive(download.job) && <DownloadStatus controller={download} />}
+    {(isConversionPage(activePage) || activePage === 'Downloader' || activePage === 'Sign PDF') && <FeatureResult key={activePage} type={activePage}/>}
     {browserSetup&&<SetupDialog controller={companion} onClose={()=>setBrowserSetup(false)}/>}
   </AppShell>;
 }

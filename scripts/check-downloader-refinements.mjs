@@ -1,7 +1,7 @@
 // Isolated headless regression fixtures. No desktop control, user data or real native commands.
 import {build} from 'vite';
 import {spawn} from 'node:child_process';
-import {mkdir,mkdtemp,readFile,readdir,writeFile} from 'node:fs/promises';
+import {mkdir,mkdtemp,readFile,writeFile} from 'node:fs/promises';
 import {createServer} from 'node:http';
 import path from 'node:path';
 import assert from 'node:assert/strict';
@@ -9,37 +9,52 @@ import assert from 'node:assert/strict';
 const root=path.resolve('.engine-cache/downloader-refinements');
 await mkdir(root,{recursive:true});
 const fixture=String.raw`
-import React,{useState} from 'react';import {createRoot} from 'react-dom/client';
+import React,{useEffect,useState} from 'react';import {createRoot} from 'react-dom/client';
 import Shell from '../../src/components/AppShell';import Disclosure from '../../src/components/Disclosure';
 import Downloader from '../../src/downloader/Downloader';import {useDownloader} from '../../src/downloader/useDownloader';
 import {JobStatus} from '../../src/converter/ConversionControls';import {contract} from '../../src/downloader/model';
 const original={id:'en',language:'en-US',name:'English (United States) (original)',original:true,isDefault:true,descriptive:false,dubbed:false};
 const dub={...original,id:'ta',language:'ta',name:'தமிழ் (dubbed)',original:false,isDefault:false,dubbed:true};
 const f=(id,extra)=>({id,ext:'webm',video:false,audio:false,uncertain:false,vcodec:null,acodec:null,height:null,width:null,fps:null,bitrate:null,size:null,approximateSize:false,sampleRate:48000,channels:2,...extra});
-const media={title:'Realistic metadata fixture',source:'Fixture',thumbnail:null,duration:5,audioTracks:[original,dub],defaultAudioTrack:'en',formats:[f('a-ta',{audio:true,acodec:'aac',audioTrack:'ta',bitrate:320}),f('v-webm',{video:true,vcodec:'vp9',height:1080,fps:30}),f('a-en',{audio:true,acodec:'opus',audioTrack:'en',bitrate:128}),f('combined',{video:true,audio:true,vcodec:'h264',acodec:'aac',audioTrack:'ta',ext:'mp4',height:360,fps:30})]};
-window.nativeCalls=[];let inspectionId=1,kind='Demo data';
+const media={title:'Realistic metadata fixture',source:'Fixture',thumbnail:'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7',duration:5,audioTracks:[original,dub],defaultAudioTrack:'en',formats:[f('a-ta',{audio:true,acodec:'aac',audioTrack:'ta',bitrate:320}),f('v-webm',{video:true,vcodec:'vp9',height:1080,fps:30}),f('a-en',{audio:true,acodec:'opus',audioTrack:'en',bitrate:128}),f('combined',{video:true,audio:true,vcodec:'h264',acodec:'aac',audioTrack:'ta',ext:'mp4',height:360,fps:30})]};
+window.nativeCalls=[];let inspectionId=1,kind='Demo data',current=null;
+const originalUrl='https://example.test/public';
+const candidate=id=>({id,pageUrl:'https://example.test/page',mediaUrl:'https://example.test/manifest',mediaType:'hls',title:'Candidate '+id,expiresAt:Date.now()+600000});
+window.releaseInspection=()=>{current={...current,stage:'ready',revision:2};};
 const selectedMedia=()=>{if(kind==='Empty')return {...media,formats:[],audioTracks:[],defaultAudioTrack:null};if(kind==='One')return {...media,audioTracks:[original],formats:media.formats.filter(f=>!f.audioTrack||f.audioTrack==='en')};if(kind!=='Worst case')return media;const audioTracks=[original,...Array.from({length:8},(_,i)=>({...dub,id:'ta'+i,name:'Commentary '+(i+1)+' — Đặng Thị Ngọc Hân'}))];return {...media,title:'王秀英 — 2026 Annual review (approved) '.repeat(4),audioTracks,formats:[...media.formats.filter(f=>!f.audioTrack||f.audioTrack==='en'),...audioTracks.slice(1).map(t=>f('a-'+t.id,{audio:true,acodec:'aac',audioTrack:t.id,bitrate:128}))]};};
 window.__TAURI_INTERNALS__={async invoke(cmd,args={}){nativeCalls.push({cmd,args});
  if(cmd==='download_capabilities')return {contract,encoders:contract.encoders.map(e=>e.id),ytDlp:'fixture',deno:'fixture'};
- if(['download_status','inspect_download','inspect_browser_download'].includes(cmd))return {id:inspectionId++,revision:1,stage:'ready',message:'Ready',media:selectedMedia(),browserSource:null};
- if(cmd==='plan_download'){if(!selectedMedia().formats.length)throw Error('No supported source stream is available.');const s=args.settings;const t=selectedMedia().audioTracks.find(t=>t.id===s.audioTrack);const recommended=s.videoSource==='combined'?'mp4':s.audioTrack==='en'||!s.keepAudio?'webm':'mkv';return {recommendedFormat:s.mode==='video'?recommended:null,sources:['v-webm','a-'+s.audioTrack],videoSource:'v-webm',audioSource:'a-'+s.audioTrack,audioTrack:t,copyVideo:true,copyAudio:true,summary:'Output: '+s.format.toUpperCase()+' · Audio: verbose metadata',uncertain:false};}
+ if(cmd==='download_status')return current;
+ if(cmd==='inspect_download'||cmd==='inspect_browser_download'){
+  const browserSource=cmd==='inspect_browser_download'?candidate(args.id):null;
+  const m=selectedMedia(),name=browserSource?browserSource.id:args.url;
+  current={id:inspectionId++,revision:1,stage:window.holdInspection?'inspecting':'ready',message:'Inspecting',media:{...m,title:name==='fixture'||name===originalUrl?m.title:'Retrieved '+name},browserSource,percent:null,bytes:null,speed:null,total:null};
+  return current;
+ }
+ if(cmd==='plan_download'){if(current?.id!==args.inspectionId)throw Error('Inspect again.');if(!current.media.formats.length)throw Error('No supported source stream is available.');const s=args.settings;const t=current.media.audioTracks.find(t=>t.id===s.audioTrack);const recommended=s.videoSource==='combined'?'mp4':s.audioTrack==='en'||!s.keepAudio?'webm':'mkv';return {recommendedFormat:s.mode==='video'?recommended:null,sources:['v-webm','a-'+s.audioTrack],videoSource:'v-webm',audioSource:'a-'+s.audioTrack,audioTrack:t,copyVideo:true,copyAudio:true,summary:'Output: '+s.format.toUpperCase()+' · Audio: verbose metadata',uncertain:false};}
+ if(cmd==='choose_download_folder')return await new Promise(resolve=>{window.resolveSave=resolve;});
+ if(cmd==='prepare_download'){if(current?.id!==args.inspectionId)throw Error('Wrong source submitted.');return {ticket:1,destination:'C:\Fixtures\chosen.webm',sourceHost:'fixture'};}
+ if(cmd==='start_download')return {id:1,stage:'succeeded',message:'Saved',destination:'C:\Fixtures\chosen.webm',percent:null};
+ if(cmd==='discard_download')return null;
  throw Error('Unexpected isolated native command: '+cmd);
 }};
-function Fixture(){const c=useDownloader(true),[page,setPage]=useState('Downloader'),[rows,setRows]=useState(1),[phase,setPhase]=useState('running');
- window.controller=c;window.choosePage=setPage;window.more=()=>setRows(r=>r+4);window.phase=setPhase;window.chooseData=async name=>{kind=name;await c.inspectBrowser('fixture');};
+function Fixture(){const [received,setReceived]=useState(null),c=useDownloader(true,received?.id),[page,setPage]=useState('Downloader'),[rows,setRows]=useState(1),[phase,setPhase]=useState('running');
+ const initial=React.useRef(false);
+ useEffect(()=>{c.setUrl(originalUrl);},[]);
+ useEffect(()=>{if(c.capabilities&&c.url&&!initial.current){initial.current=true;void c.inspect();}},[c.capabilities,c.url]);
+ window.controller=c;window.receive=id=>setReceived(id?candidate(id):null);window.choosePage=setPage;window.more=()=>setRows(r=>r+4);window.phase=setPhase;window.chooseData=async name=>{kind=name;await c.inspectBrowser('fixture');};
  const job={id:50,phase,format:'pdf',percent:25,pagesTotal:4,pagesDone:1,message:'Processing page 1',inputPath:'C:/isolated/source.pdf',destination:'C:/isolated/output.pdf'};
- return <><Shell activePage={page} onNavigate={setPage}>{page==='Downloader'?<Downloader controller={c}/>:<><Disclosure className="outer"><summary>Supported formats</summary><button id="grow" onClick={()=>setRows(r=>r+4)}>More content</button>{Array.from({length:rows},(_,i)=><p key={i}>Row {i+1}</p>)}<Disclosure className="inner"><summary>Nested details</summary><input id="nested-input" className="text-input" aria-label="Nested input"/></Disclosure></Disclosure><input id="outline" className="text-input" aria-label="Outline"/><select id="reference-select" aria-label="Reference"><option>Regular option</option></select><button className="button button-secondary" id="reference-button">Reference button</button><JobStatus controller={{job,cancel:()=>{},cancelling:false,lastEntry:{id:'old',status:'completed'}}}/></>}</Shell><label id="fixture-controls">Data <select onChange={e=>void window.chooseData(e.target.value)}>{['Demo data','Worst case','Empty','One'].map(n=><option key={n}>{n}</option>)}</select></label></>;
+ return <><Shell activePage={page} onNavigate={setPage}>{page==='Downloader'?<Downloader controller={c} onBrowserSetup={()=>{}} companion={{status:{phase:'connected',candidate:received},dismiss:()=>setReceived(null)}}/>:<><Disclosure className="outer"><summary>Supported formats</summary><button id="grow" onClick={()=>setRows(r=>r+4)}>More content</button>{Array.from({length:rows},(_,i)=><p key={i}>Row {i+1}</p>)}<Disclosure className="inner"><summary>Nested details</summary><input id="nested-input" className="text-input" aria-label="Nested input"/></Disclosure></Disclosure><input id="outline" className="text-input" aria-label="Outline"/><select id="reference-select" aria-label="Reference"><option>Regular option</option></select><button className="button button-secondary" id="reference-button">Reference button</button><JobStatus controller={{job,cancel:()=>{},cancelling:false,lastEntry:{id:'old',status:'completed'}}}/></>}</Shell><label id="fixture-controls">Data <select onChange={e=>void window.chooseData(e.target.value)}>{['Demo data','Worst case','Empty','One'].map(n=><option key={n}>{n}</option>)}</select></label></>;
 }
 createRoot(document.getElementById('root')).render(<Fixture/>);`;
 await writeFile(path.join(root,'fixture.tsx'),fixture);
 await build({configFile:false,logLevel:'error',define:{'process.env.NODE_ENV':'"production"'},esbuild:{jsx:'automatic'},build:{outDir:root,emptyOutDir:false,lib:{entry:path.join(root,'fixture.tsx'),formats:['es'],fileName:()=> 'fixture.js'}}});
-const css=(await readdir('dist/assets')).find(f=>f.endsWith('.css'));
 const server=createServer(async(req,res)=>{try{
  const pathname=new URL(req.url,'http://localhost').pathname;
- if(pathname==='/'){res.setHeader('Content-Type','text/html');res.end(`<!doctype html><html lang="en" data-theme="dark"><head><meta charset="utf-8"><link rel="stylesheet" href="/assets/${css}"><style>#fixture-controls{position:fixed;bottom:0;right:0;z-index:999;background:#202020}#fixture-controls select{display:inline;width:auto}</style></head><body><div id="root"></div><script type="module" src="/fixture.js"></script></body></html>`);return;}
- const file=pathname==='/fixture.js'?path.join(root,'fixture.js'):path.resolve('dist','.'+pathname);
- if(!file.startsWith(path.resolve('dist')+path.sep)&&file!==path.join(root,'fixture.js'))throw Error('Invalid fixture path');
- res.setHeader('Content-Type',file.endsWith('.js')?'text/javascript':file.endsWith('.css')?'text/css':'font/ttf');res.end(await readFile(file));
+ if(pathname==='/'){res.setHeader('Content-Type','text/html');res.end(`<!doctype html><html lang="en" data-theme="dark"><head><meta charset="utf-8"><link rel="stylesheet" href="/styles.css"><style>#fixture-controls{position:fixed;bottom:0;right:0;z-index:999;background:#202020}#fixture-controls select{display:inline;width:auto}</style></head><body><div id="root"></div><script type="module" src="/fixture.js"></script></body></html>`);return;}
+ const file=pathname==='/fixture.js'?path.join(root,'fixture.js'):pathname==='/styles.css'?path.resolve('src/styles.css'):path.resolve('public','.'+pathname);
+ if(!file.startsWith(path.resolve('public/fonts')+path.sep)&&file!==path.join(root,'fixture.js')&&file!==path.resolve('src/styles.css'))throw Error('Invalid fixture path');
+ res.setHeader('Content-Type',file.endsWith('.js')?'text/javascript':file.endsWith('.css')?'text/css':'font/woff2');res.end(await readFile(file));
 }catch{res.statusCode=404;res.end();}});
 await new Promise(r=>server.listen(0,'127.0.0.1',r));
 const profile=await mkdtemp(path.join(root,'profile-'));
@@ -58,6 +73,31 @@ try{
  const run=async(expression)=>{const result=await cdp('Runtime.evaluate',{expression,awaitPromise:true,returnByValue:true},sessionId);assert.ok(!result.exceptionDetails,JSON.stringify(result.exceptionDetails));return result.result.value;};
  const until=expression=>run(`new Promise((resolve,reject)=>{let n=0;const t=setInterval(()=>{if(${expression}){clearInterval(t);resolve(true);}else if(++n>150){clearInterval(t);reject('Condition timed out: '+${JSON.stringify(expression)});}},20);})`);
  const wait=()=>run('new Promise(r=>setTimeout(r,200))');
+ const headerGeometry=`(()=>{const options=document.querySelector('.download-options'),footer=options.parentElement,card=options.closest('.file-container');
+  const header=card.querySelector('.file-summary-header'),preview=header.querySelector('.file-preview').getBoundingClientRect();
+  const content=header.querySelector('.file-summary-content').getBoundingClientRect(),actions=header.querySelector('.file-summary-actions').getBoundingClientRect();
+  const rtl=document.documentElement.dir==='rtl',top=card.getBoundingClientRect().top,divider=footer.getBoundingClientRect(),row=header.getBoundingClientRect();
+  return {offset:preview.top-top,height:divider.height,aligned:options.firstElementChild.textContent==='Output Format'&&
+    getComputedStyle(footer).borderTopWidth==='1px'&&Math.abs((top+divider.top)-(preview.top+preview.bottom))<2&&
+    (rtl?preview.left>=content.right:preview.right<=content.left)&&Math.abs((rtl?actions.left-row.left:actions.right-row.right))<1};})()`;
+ async function checkExpandedSettings(){
+  const short=await run(headerGeometry);
+  await run("document.querySelector('.download-options summary').click()");await wait();
+  const tall=await run(headerGeometry);
+  assert.ok(short.aligned&&tall.aligned&&tall.height>short.height&&tall.offset===short.offset,JSON.stringify({short,tall}));
+  await run("document.querySelector('.download-options summary').click()");await wait();
+ }
+ async function checkAudioControlOrder(){
+  assert.deepEqual(await run(`(()=>{const quality=document.querySelector('#source-quality'),audio=document.querySelector('#audio-setting');
+   return [quality.parentElement.nextElementSibling===audio.parentElement,audio.labels[0].textContent,[...audio.options].map(option=>option.textContent)];})()`),
+   [true,'Audio setting',['Keep audio','Mute audio']]);
+ }
+ async function chooseAudio(value){
+  await run(`(()=>{const select=document.querySelector('#audio-setting');select.value='${value}';select.dispatchEvent(new Event('change',{bubbles:true}));})()`);
+  const keep=value==='keep';
+  await until(`controller.plan&&controller.settings.keepAudio===${keep}`);
+  assert.equal(await run("nativeCalls.findLast(call=>call.cmd==='plan_download').args.settings.keepAudio"),keep);
+ }
  console.log('Headless renderer connected');
  await cdp('Page.enable',{},sessionId);
  await cdp('Emulation.setDeviceMetricsOverride',{width:1100,height:800,deviceScaleFactor:1,mobile:false},sessionId);
@@ -66,9 +106,17 @@ try{
  assert.equal(await run('controller.settings.audioTrack'),'en');
  assert.deepEqual(await run("[...document.querySelector('#audio-track').options].map(o=>o.textContent)"),['English (US) ∙ Original','Tamil']);
  await run("controller.change({audioTrack:'ta'})");await until("controller.plan&&controller.settings.format==='mkv'");
+ assert.equal(await run("document.querySelector('#audio-setting').value"),'keep');
+ assert.ok(await run(`(()=>{const card=document.querySelector('.browser-entry .file-container'),heading=card.querySelector('h2'),status=card.querySelector('.connection-pill');
+  return heading.nextElementSibling===status&&getComputedStyle(heading).marginBottom==='0px'&&getComputedStyle(status).marginTop==='0px'&&card.textContent.includes('Browser companion setup');})()`));
+ await chooseAudio('mute');
+ assert.equal(await run("document.querySelector('#audio-track')===null"),true);
+ await chooseAudio('keep');
+ assert.equal(await run("controller.settings.audioTrack"),'ta');
  await run("controller.change({format:'mp4'})");await until("controller.plan&&controller.settings.format==='mp4'");
  await run("controller.change({audioTrack:'en',videoSource:'combined'})");await until("controller.plan&&controller.settings.audioTrack==='en'");assert.equal(await run('controller.settings.format'),'mp4');
  await run("controller.change({mode:'audio'})");await until("controller.plan&&controller.settings.mode==='audio'");
+ assert.equal(await run("document.querySelector('#audio-setting')===null"),true);
  const sizing=await run("(()=>{const a=document.querySelector('#download-format').getBoundingClientRect(),b=document.querySelector('#download-mode').getBoundingClientRect();return {a:a.width,b:b.width,parent:document.querySelector('#download-format').closest('.download-fields').getBoundingClientRect().width};})()");
  assert.ok(Math.abs(sizing.a-sizing.b)<1&&sizing.a<sizing.parent*.75,JSON.stringify(sizing));
  await run("controller.change({mode:'video'})");await until("controller.plan&&controller.settings.mode==='video'");assert.equal(await run('controller.settings.format'),'mp4');
@@ -76,6 +124,39 @@ try{
  await run("controller.inspectBrowser('fixture')");await until("controller.plan&&controller.settings.format==='webm'");
  await run("controller.setUrl('https://example.test/public')");await wait();await run('controller.inspect()');await until("controller.plan&&controller.settings.format==='webm'");
  assert.equal(await run('controller.settings.audioTrack'),'en');
+ assert.ok(await run("document.querySelector('#download-mode').closest('section[aria-label]').ariaLabel==='Media Link'"));
+ assert.ok(await run("!!document.querySelector('section[aria-label=\"Media Link\"] img')"));
+ await checkAudioControlOrder();
+ await checkExpandedSettings();
+ // A replacement browser candidate wins over a late native inspection and owns its eventual Save.
+ await run("window.holdInspection=true;receive('older')");await until("controller.busy");
+ await run("receive('newer')");await wait();await run("releaseInspection()");
+ await until("nativeCalls.some(c=>c.cmd==='inspect_browser_download'&&c.args.id==='newer')");
+ assert.equal(await run("document.querySelector('#download-mode')===null"),true);
+ assert.ok(await run("!document.querySelector('main').textContent.includes('Retrieved older')"));
+ await run("window.holdInspection=false;releaseInspection()");await until("controller.plan&&controller.inspection.source.candidateId==='newer'");
+ assert.equal(await run("document.querySelector('#download-mode').closest('section[aria-label]').ariaLabel"),'Browser Companion');
+ assert.equal(await run("document.querySelector('section[aria-label=\"Browser Companion\"] h2').textContent"),'Retrieved newer');
+ assert.ok(await run("!!document.querySelector('section[aria-label=\"Browser Companion\"] img')"));
+ await checkAudioControlOrder();
+ await checkExpandedSettings();
+ assert.equal(await run("nativeCalls.some(c=>c.cmd==='prepare_download')"),false);
+ await chooseAudio('mute');
+ await chooseAudio('keep');
+ await chooseAudio('mute');
+ const submittedInspection=await run("controller.inspection.id");
+ await run("document.querySelector('section[aria-label=\"Browser Companion\"] .file-summary-actions .button-primary').click()");
+ await until("window.resolveSave&&controller.pending");
+ await run("receive('after-save');resolveSave({folder:'C:\\\\Fixtures',name:'chosen'})");
+ await until("nativeCalls.some(c=>c.cmd==='prepare_download')");
+ const submission=await run("nativeCalls.find(c=>c.cmd==='prepare_download').args");
+ assert.equal(submission.inspectionId,submittedInspection);
+ assert.equal(submission.settings.format,'webm');
+ assert.equal(submission.settings.keepAudio,false);
+ assert.equal(submission.name,'chosen');
+ await until("controller.plan&&controller.inspection.source.candidateId==='after-save'");
+ await run("receive(null)");await wait();
+ await run('controller.inspect()');await until("controller.plan&&controller.inspection.source.kind==='link'");
  const inspections=await run("nativeCalls.filter(x=>x.cmd.startsWith('inspect_')).length");
  await run("choosePage('Converter')");await wait();
  assert.equal(await run("document.querySelectorAll('.process-status').length"),1);
@@ -110,13 +191,13 @@ try{
  // Navigation is immediate; ownership and IPC inspection counts remain stable.
  const sidebar=await run("document.querySelector('.sidebar').getBoundingClientRect().x");
  await run("choosePage('Images to PDF')");await until("document.querySelector('h1').textContent==='Images to PDF'");
- assert.equal(await run("document.querySelector('.page-content').getAnimations().length"),1);
+ assert.equal(await run("document.querySelector('.page-content').getAnimations().length"),2);
  // Modal top-layer geometry must not inherit the content's entrance transform.
  const dialog=await run("(()=>{const d=document.createElement('dialog');d.id='motion-probe';d.textContent='Isolated modal';document.querySelector('.page-content').append(d);d.showModal();const r=d.getBoundingClientRect();return {x:r.x,y:r.y};})()");await wait();
  const settledDialog=await run("(()=>{const d=document.querySelector('#motion-probe'),r=d.getBoundingClientRect();d.close();d.remove();return {x:r.x,y:r.y};})()");assert.deepEqual(dialog,settledDialog);
  assert.equal(await run("document.querySelector('.sidebar').getBoundingClientRect().x"),sidebar);
  await run("choosePage('Merge PDF')");await until("document.querySelector('h1').textContent==='Merge PDF'");
- assert.ok(await run("document.querySelector('.page-content').getAnimations().length<=1"));await wait();
+ await until("document.querySelector('.page-content').getAnimations().length===0");
  assert.equal(await run("document.querySelector('.page-content').getAnimations().length"),0);
  assert.equal(await run("nativeCalls.filter(x=>x.cmd.startsWith('inspect_')).length"),inspections);
  assert.equal(await run('controller.settings.audioTrack'),'en');
@@ -132,9 +213,10 @@ try{
  assert.deepEqual(await run("[...document.querySelectorAll('.download-streams tbody tr')].map(r=>r.firstElementChild.textContent)"),['v-webm','combined','a-ta','a-en']);
  await run("document.querySelector('main').scrollTop=100;controller.change({audioTrack:'en'})");await until("controller.plan&&controller.settings.audioTrack==='en'");assert.equal(await run("document.querySelector('main').scrollTop"),100);
  for(const data of ['Empty','One','Demo data','Worst case']){await run(`chooseData(${JSON.stringify(data)})`);await until('controller.inspection!==null');await wait();}
- for(const [width,zoom,rtl] of [[320,1,false],[1600,1,false],[640,2,false],[640,1,true]]){
+ for(const [width,zoom,rtl,theme] of [[320,1,false,'light'],[320,1,false,'dark'],[1600,1,false,'light'],[640,2,false,'dark'],[640,1,true,'light']]){
   await cdp('Emulation.setDeviceMetricsOverride',{width,height:800,deviceScaleFactor:zoom,mobile:false},sessionId);
-  await run(`document.documentElement.style.zoom=1;document.documentElement.dir=${JSON.stringify(rtl?'rtl':'ltr')}`);await wait();
+  await run(`document.documentElement.style.fontSize=${JSON.stringify(zoom===2?'200%':'100%')};document.documentElement.dir=${JSON.stringify(rtl?'rtl':'ltr')};document.documentElement.dataset.theme='${theme}';document.documentElement.removeAttribute('data-glass')`);await wait();
+  assert.ok((await run(headerGeometry)).aligned,theme);
   const overflow=await run("(()=>{const m=document.querySelector('main'),r=m.getBoundingClientRect();return {scroll:m.scrollWidth,client:m.clientWidth,items:[...m.querySelectorAll('*')].filter(e=>e.getBoundingClientRect().right>r.right+1).slice(0,6).map(e=>({tag:e.tagName,id:e.id,cls:e.className,width:e.getBoundingClientRect().width,text:e.textContent.slice(0,70)}))};})()");
   if(overflow.scroll>overflow.client+1){const shot=await cdp('Page.captureScreenshot',{format:'png'},sessionId);await writeFile(path.join(root,'overflow.png'),Buffer.from(shot.data,'base64'));}
   assert.ok(overflow.scroll<=overflow.client+1,`Overflow at ${width}/${zoom}/${rtl}: ${JSON.stringify(overflow)}`);

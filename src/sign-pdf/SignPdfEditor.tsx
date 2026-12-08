@@ -103,6 +103,7 @@ export function EditorWorkspace({doc, onCloseRequest}:{
   const [busy, setBusy] = useState(false);
   const [showCloseDialog, setShowCloseDialog] = useState(false);
   const closeAfterDialog = useRef(false);
+  const returnToMain = useRef(false);
   const [error, setError] = useState('');
   const [mainClose, setMainClose] = useState(false);
   const sequence = useRef(doc.boxes.length);
@@ -268,10 +269,11 @@ export function EditorWorkspace({doc, onCloseRequest}:{
 
   async function closeEditor() {
     try {
-      await invoke('close_sign_pdf');
+      await invoke('close_sign_pdf', {returnToMain:returnToMain.current});
     } catch (cause) {
       setError(errorMessage(cause, 'Could not close the editor.'));
     } finally {
+      returnToMain.current = false;
       saveLock.current = false;
       setBusy(false);
     }
@@ -307,12 +309,13 @@ export function EditorWorkspace({doc, onCloseRequest}:{
 
   async function save(close?: () => void) {
     if (saveLock.current || draw.recording.current || eraser.active.current) return;
-    if (!dirty) { finishClose(close); return; }
+    if (!dirty) { returnToMain.current = true; finishClose(close); return; }
     saveLock.current = true;
     setBusy(true);
     setError('');
     try {
       await invoke('stage_sign_pdf_draft', snapshot);
+      returnToMain.current = true;
       setBaseline(serializedSnapshot);
       closeAfterAction(close);
     } catch (cause) {

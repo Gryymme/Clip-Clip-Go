@@ -5,8 +5,8 @@ import {displayPath, displayPathText} from '../pathDisplay';
 import {useState,type ReactNode} from 'react';
 import {displayDuration} from '../converter/conversion';
 import Icon from '../components/Icon';
-import {EmptySelectionCard} from '../converter/SelectionCard';
-import {active,orderedSources,bestVideo,sourceChoices,sourceLabel,audioTrackLabel,audioVariants,bytes,contract,effectiveAudio,lossy,formatRule,type DownloadSettings} from './model';
+import {SelectionCard} from '../converter/SelectionCard';
+import {active,orderedSources,bestVideo,sourceChoices,sourceLabel,audioTrackLabel,audioVariants,bytes,contract,effectiveAudio,lossy,formatRule,type DownloadMedia,type DownloadSettings} from './model';
 import type {DownloaderController} from './useDownloader';
 import type {CompanionController} from '../companion/useCompanion';
 import {receivedBrowserSource} from '../companion/types';
@@ -23,8 +23,8 @@ export function DownloadStatus({controller:c}:{controller:DownloaderController})
  const stream=j.stage==='downloading'&&j.stream&&j.streams?'Source '+j.stream+' of '+j.streams:null;
  const amount=j.percent===null?null:(j.progressKind==='estimated'?'About ':'')+Math.floor(j.percent)+'%'+(j.progressKind==='fragments'?' of fragments':'');
  return <section className="conversion-job workflow-section download-job process-status" aria-labelledby="download-status">
-  <h2 id="download-status">{names[j.stage]??'Download status'}</h2>
-  <p className="job-message" data-phase={j.stage} role="status">{j.stage==='inspecting'?'Inspecting the link, please wait...':displayPathText(j.message)}</p>
+  <h2 id="download-status">{j.stage==='inspecting'?'Fetching media':'Download progress'}</h2>
+  {j.stage!=='inspecting'&&<p className="job-message" data-phase={j.stage} role="status">{displayPathText(j.message)}</p>}
   {busy&&<><progress max={100} value={j.percent??undefined} aria-label={(stream??names[j.stage]??'Download')+' progress'} aria-valuetext={j.percent===null?'Total unavailable':(j.progressKind==='estimated'?'Estimated ':'')+Math.floor(j.percent)+' percent'}/>
    <p className="field-help numeric-value download-progress-facts">{[stream,amount,j.bytes!==null?bytes(j.bytes)+(j.total!==null?' / '+(j.progressKind==='estimated'?'about ':'')+bytes(j.total):''):null,j.speed!==null?bytes(j.speed)+'/s':null].filter(Boolean).join(' · ')}</p>
    <div className="download-job-actions"><button type="button" className="button button-secondary button-destructive" disabled={j.stage==='cancelling'} onClick={()=>void c.cancel()}>{j.stage==='cancelling'?'Cancelling…':'Cancel'}</button></div></>}
@@ -33,30 +33,68 @@ export function DownloadStatus({controller:c}:{controller:DownloaderController})
  </section>;
 }
 export default function Downloader({controller:c,companion,onBrowserSetup}:{controller:DownloaderController;companion?:CompanionController;onBrowserSetup?:()=>void}){
- const m=c.inspection?.media,s=c.settings,disabled=c.busy||c.otherBusy;
- const v=m?bestVideo(m,s):undefined,rule=formatRule(s.format),audio=effectiveAudio(s,c.capabilities?.encoders??[]),hasAudio=s.mode==='audio'||s.keepAudio;
- const received=receivedBrowserSource(companion?.status.candidate,c.browserSource??c.job?.browserSource);
+ const source=c.inspection?.source, media=c.inspection?.media;
+ const linkMedia=source?.kind==='link'?media:undefined;
+ const candidate=companion?.status.candidate;
+ const received=receivedBrowserSource(candidate,c.browserSource);
+ const browserMedia=source?.kind==='browser'&&source.candidateId===received?.id?media:undefined;
+ const disabled=c.busy||c.otherBusy;
+ const downloadButton=<button type="button" className="button button-primary" disabled={disabled||!c.plan||Boolean(c.planError)} onClick={()=>void c.start()}>{c.pending?'Preparing…':c.queueBusy?'Add to queue':`Download ${c.settings.format.toUpperCase()}`}</button>;
+ const facts=(m:DownloadMedia)=><p className="file-facts"><span>{m.source}</span>{m.duration!=null&&<span>{displayDuration(m.duration)}</span>}</p>;
+ return <div className="downloader">
+  <section className="workflow-section download-link-card" aria-label="Media Link">
+   <SelectionCard title={linkMedia?.title??'Media Link'} icon="download"
+    description={linkMedia?undefined:'Inspect a media page or direct link.'}
+    preview={linkMedia&&<Thumbnail key={c.inspection!.id} url={linkMedia.thumbnail}/>}
+    actions={linkMedia?downloadButton:<button form="download-link-form" className="button button-primary" disabled={disabled||!c.url.trim()||!c.capabilities} type="submit">Inspect link</button>}
+    footer={linkMedia&&<DownloadOptions key={c.inspection!.id} c={c} media={linkMedia}/>}>
+    {linkMedia&&facts(linkMedia)}
+    <form id="download-link-form" onSubmit={e=>{e.preventDefault();if(!linkMedia)void c.inspect();}}>
+     <label className="sr-only" htmlFor="media-url">HTTP or HTTPS media URL</label>
+     <input id="media-url" type="url" className="text-input" value={c.url} maxLength={8192} placeholder="https://…" disabled={disabled} onChange={e=>c.setUrl(e.target.value)} required autoComplete="off" spellCheck={false}/>
+    </form>
+   </SelectionCard>
+   {!c.capabilities&&!c.error&&<p role="status" className="field-help">Checking bundled engines…</p>}
+  </section>
+  {(onBrowserSetup||received)&&<section className="workflow-section browser-entry" aria-label="Browser Companion">
+   <SelectionCard title={browserMedia?.title??'Browser Companion'} icon="video"
+    preview={browserMedia&&<Thumbnail key={c.inspection!.id} url={browserMedia.thumbnail}/>}
+    actions={<>{browserMedia&&downloadButton}{onBrowserSetup&&<button type="button" className="button button-secondary" onClick={onBrowserSetup}>Browser companion setup</button>}</>}
+    footer={browserMedia&&<DownloadOptions key={c.inspection!.id} c={c} media={browserMedia}/>}>
+    {browserMedia&&facts(browserMedia)}
+    {received&&<BrowserSource key={received.id} candidate={received} inspected={Boolean(browserMedia)} disabled={disabled||!c.capabilities}
+     onInspect={candidate?.id===received.id&&!browserMedia?()=>void c.inspectBrowser(received.id):undefined}
+     onDismiss={candidate?.id===received.id&&!browserMedia?()=>void companion!.dismiss(received.id):undefined}/>}
+    {!received&&companion&&<span className="connection-pill" role="status" data-connected={companion.status.phase==='connected'}>{companion.status.phase==='connected'?'Connected to extension':'Not connected to extension'}</span>}
+   </SelectionCard>
+  </section>}
+  {c.error&&<div className="process-status" role="alert"><p className="selection-error">{displayPathText(c.error)}</p></div>}
+  {!active(c.job)&&c.lastEntry?.status==='waiting'&&<section className="process-status"><QueueNotice entry={c.lastEntry}/></section>}
+  <DownloadStatus controller={c}/>
+  {c.capabilities&&<Disclosure className="engine-details field-help"><summary>Supported links and engines</summary><p>yt-dlp {c.capabilities.ytDlp} · Deno {c.capabilities.deno} · bundled FFmpeg / FFprobe</p><p>Site support varies. One completed item at a time. No playlists, live streams, login/cookie imports, DRM bypass or automatic engine updates.</p></Disclosure>}
+ </div>;
+}
+function DownloadOptions({c,media:m}:{c:DownloaderController;media:DownloadMedia}){
+ const s=c.settings,disabled=c.busy||c.otherBusy;
+ const v=bestVideo(m,s),rule=formatRule(s.format),audio=effectiveAudio(s,c.capabilities?.encoders??[]),hasAudio=s.mode==='audio'||s.keepAudio;
+ const sources=sourceChoices(m),streams=orderedSources(m.formats);
  const patch=(p:Partial<DownloadSettings>)=>c.change(p);
  const encoderLabel=(id:string)=>contract.encoders.find(e=>e.id===id)?.label??id;
  const encoders=(ids:string[])=>ids.map(id=><option key={id} value={id} disabled={!c.capabilities?.encoders.includes(id)}>{encoderLabel(id)}{!c.capabilities?.encoders.includes(id)?' · unavailable in bundled FFmpeg':''}</option>);
- return <div className="downloader">
- <h2 className="online-media-heading">Online Media Downloader</h2>
- <section className="workflow-section download-link-card" aria-label="Media link"><EmptySelectionCard title="Media link" description="Paste a media-page or direct-media URL." icon="download" actions={<button form="download-link-form" className="button button-primary" disabled={disabled||!c.url.trim()||!c.capabilities} type="submit">{c.job?.stage==='inspecting'?'Inspecting…':'Inspect link'}</button>}><form id="download-link-form" onSubmit={e=>{e.preventDefault();void c.inspect();}}><label className="sr-only" htmlFor="media-url">HTTP or HTTPS media URL</label><input id="media-url" type="url" className="text-input" value={c.url} maxLength={8192} placeholder="https://…" disabled={disabled} onChange={e=>c.setUrl(e.target.value)} required autoComplete="off" spellCheck={false}/></form></EmptySelectionCard>{!c.capabilities&&!c.error&&<p role="status" className="field-help">Checking bundled engines…</p>}</section>
- {(onBrowserSetup||received)&&<section className="workflow-section browser-entry" aria-label="Browser companion"><EmptySelectionCard title="Browser companion" description={received?undefined:"Send media found by the ClipClipGO extension here to review and download."} icon="video" actions={onBrowserSetup?<button className="button button-secondary" onClick={onBrowserSetup}>Browser companion setup</button>:null}>{received&&<BrowserSource key={received.id} candidate={received} disabled={disabled||!c.capabilities} onInspect={companion?.status.candidate?()=>void c.inspectBrowser(received.id):undefined} onDismiss={companion?.status.candidate?()=>void companion.dismiss(received.id):undefined}/>} {companion&&<span className="connection-pill" role="status" data-connected={companion.status.phase==='connected'}>{companion.status.phase==='connected'?'Connected to extension':'Not connected to extension'}</span>}</EmptySelectionCard></section>}
- {c.error&&<div className="process-status" role="alert"><p className="selection-error">{displayPathText(c.error)}</p></div>}
- {c.inspectionError&&<div className="process-status" role="alert"><p className="selection-error">{displayPathText(c.inspectionError)}</p></div>}
- {m&&<>
- <section className="workflow-section" aria-labelledby="media-heading"><h2 id="media-heading">Source</h2><div className="file-summary download-summary"><Thumbnail key={m.thumbnail} url={m.thumbnail}/><div className="file-summary-content"><h3 className="selected-file-name" dir="auto">{m.title}</h3><p className="file-facts"><span>{m.source}</span><span>{displayDuration(m.duration)}</span></p></div></div>
+ return <div className="download-options">
+ <h3>Output Format</h3>
  <div className="download-fields"><Select id="download-mode" label="Save as" value={s.mode} onChange={mode=>patch({mode:mode as 'video'|'audio'})} disabled={disabled}><option value="video" disabled={!m.formats.some(f=>f.video)}>Video{!m.formats.some(f=>f.video)?' · no video source':''}</option><option value="audio" disabled={!m.formats.some(f=>f.audio||f.uncertain)}>Audio{!m.formats.some(f=>f.audio||f.uncertain)?' · no reported audio source':''}</option></Select>
- {s.mode==='video'&&<Select id="source-quality" label="Source quality" value={s.videoSource} onChange={videoSource=>patch({videoSource})} disabled={disabled} ><option value="best">Best available{v?` · ${sourceLabel(v)}`:''}</option>{sourceChoices(m).map(f=><option value={f.id} key={f.id}>{sourceLabel(f)}</option>)}{s.videoSource!=='best'&&!sourceChoices(m).some(f=>f.id===s.videoSource)&&v&&<option value={v.id}>{sourceLabel(v)} · stream {v.id}</option>}</Select>}
+ <Select id="download-format" label={s.mode==='video'?'Container':'Audio format'} value={s.format} onChange={format=>patch({format})} disabled={disabled}>{contract.containers.filter(f=>(f.video.length>0)===(s.mode==='video')).map(f=><option key={f.id} value={f.id} disabled={!f.audio.some(e=>c.capabilities?.encoders.includes(e))||(s.mode==='video'&&!f.video.some(e=>c.capabilities?.encoders.includes(e)))}>{f.id.toUpperCase()}</option>)}</Select>
+ {s.mode==='video'&&<Select id="source-quality" label="Source quality" value={s.videoSource} onChange={videoSource=>patch({videoSource})} disabled={disabled} ><option value="best">Best available{v?` · ${sourceLabel(v)}`:''}</option>{sources.map(f=><option value={f.id} key={f.id}>{sourceLabel(f)}</option>)}{s.videoSource!=='best'&&!sources.some(f=>f.id===s.videoSource)&&v&&<option value={v.id}>{sourceLabel(v)} · stream {v.id}</option>}</Select>}
+ {s.mode==='video'&&m.formats.some(f=>f.audio||f.uncertain)&&<Select id="audio-setting" label="Audio setting" value={s.keepAudio?'keep':'mute'} disabled={disabled} onChange={value=>patch({keepAudio:value==='keep'})}>
+   <option value="keep">Keep audio</option>
+   <option value="mute">Mute audio</option>
+ </Select>}
  {(m.audioTracks?.length??0)>1&&hasAudio&&<Select id="audio-track" label="Audio track" value={s.audioTrack??m.defaultAudioTrack??''} onChange={audioTrack=>patch({audioTrack})} disabled={disabled}>{m.audioTracks!.map(track=><option key={track.id} value={track.id}>{audioTrackLabel(track,m.audioTracks)}</option>)}</Select>}
  </div>
- {s.mode==='video'&&v&&!v.uncertain&&<p className="field-help">{v.audio?'This video source includes audio.':m.formats.some(f=>f.audio||f.uncertain)?'Separate video and audio streams.':'This source contains video without audio.'}</p>}
- <Disclosure className="download-advanced"><summary>Advanced source selection</summary><p className="field-help">Reported streams. Sizes may be approximate.</p><div className="download-fields">{s.mode==='video'&&<Select id="exact-video" label="Video stream" value={s.videoSource} onChange={videoSource=>patch({videoSource})} disabled={disabled}><option value="best">Best available</option>{orderedSources(m.formats).filter(f=>f.video).map(f=><option key={f.id} value={f.id}>{sourceLabel(f)} · {f.vcodec??'codec unknown'} · {f.id}</option>)}</Select>}
+ <Disclosure className="download-advanced"><summary>Advanced source selection</summary><div className="download-fields">{s.mode==='video'&&<Select id="exact-video" label="Video stream" value={s.videoSource} onChange={videoSource=>patch({videoSource})} disabled={disabled}><option value="best">Best available</option>{streams.filter(f=>f.video).map(f=><option key={f.id} value={f.id}>{sourceLabel(f)} · {f.vcodec??'codec unknown'} · {f.id}</option>)}</Select>}
  <Select id="exact-audio" label="Audio source" value={s.audioSource} onChange={audioSource=>patch({audioSource})} disabled={disabled||!hasAudio}><option value="auto">Automatic · within selected track</option>{orderedSources(audioVariants(m,s)).map(f=><option key={f.id} value={f.id}>{f.acodec??'Codec unknown'} · {f.bitrate?`${Math.round(f.bitrate)} kb/s total`:'bitrate unknown'} · {f.id}{f.video?' · includes video':''}</option>)}</Select></div>
- <div className="download-streams" role="region" aria-label="Reported source stream details" tabIndex={0}><table><caption>Reported streams ({m.formats.length})</caption><thead><tr><th>ID</th><th>Media</th><th>Codecs</th><th>Bitrate</th><th>Size</th></tr></thead><tbody>{orderedSources(m.formats).map(f=><tr key={f.id}><td>{f.id}</td><td>{sourceLabel(f)}</td><td>{[f.vcodec,f.acodec].filter(Boolean).join(' / ')||'Unknown'}</td><td>{f.bitrate?`${Math.round(f.bitrate)} kb/s`:'Unknown'}</td><td>{f.size!==null&&f.approximateSize?'About ':''}{bytes(f.size)}</td></tr>)}</tbody></table></div></Disclosure></section>
- <section className="workflow-section" aria-labelledby="output-heading"><h2 id="output-heading">Output</h2><div className="download-fields"><Select id="download-format" label={s.mode==='video'?'Container':'Audio format'} value={s.format} onChange={format=>patch({format})} disabled={disabled}>{contract.containers.filter(f=>(f.video.length>0)===(s.mode==='video')).map(f=><option key={f.id} value={f.id} disabled={!f.audio.some(e=>c.capabilities?.encoders.includes(e))||(s.mode==='video'&&!f.video.some(e=>c.capabilities?.encoders.includes(e)))}>{f.id.toUpperCase()}</option>)}</Select>
- {s.mode==='video'&&<Select id="keep-audio" label="Audio inclusion" value={s.keepAudio?'keep':'remove'} onChange={value=>patch({keepAudio:value==='keep'})} disabled={disabled}><option value="keep" disabled={!m.formats.some(f=>f.audio||f.uncertain)}>Keep audio</option><option value="remove">Remove audio</option></Select>}</div>
+ <div className="download-streams" role="region" aria-label="Reported source stream details" tabIndex={0}><table><caption>Reported streams ({m.formats.length})</caption><thead><tr><th>ID</th><th>Media</th><th>Codecs</th><th>Bitrate</th><th>Size</th></tr></thead><tbody>{streams.map(f=><tr key={f.id}><td>{f.id}</td><td>{sourceLabel(f)}</td><td>{[f.vcodec,f.acodec].filter(Boolean).join(' / ')||'Unknown'}</td><td>{f.bitrate?`${Math.round(f.bitrate)} kb/s`:'Unknown'}</td><td>{f.size!==null&&f.approximateSize?'About ':''}{bytes(f.size)}</td></tr>)}</tbody></table></div></Disclosure>
  <Disclosure className="download-advanced"><summary>Advanced output settings</summary><div className="download-fields">{s.mode==='video'&&<>
  <Select id="output-resolution" label="Resolution" value={s.resolution??''} onChange={value=>patch({resolution:number(value)})} disabled={disabled} help="Aspect ratio is preserved; dimensions are rounded down when required by the encoder."><option value="">Original resolution</option>{contract.resolutions.map(h=><option key={h} value={h} disabled={!v?.height||h>v.height}>{h}p{!v?.height?' · source resolution unknown':h>v.height?' · exceeds source':''}</option>)}</Select>
  <Select id="output-fps" label="Frame rate" value={s.fps??''} onChange={value=>patch({fps:number(value)})} disabled={disabled} help="Increasing frame rate duplicates frames; it cannot recover detail. Interpolation is not used."><option value="">Original frame rate</option>{contract.frameRates.map(f=><option key={f} value={f}>{f} fps{v?.fps&&f>v.fps?' · duplicates frames':''}</option>)}</Select>
@@ -70,14 +108,11 @@ export default function Downloader({controller:c,companion,onBrowserSetup}:{cont
  <Select id="audio-rate" label="Sample rate" value={s.sampleRate??''} onChange={value=>patch({sampleRate:number(value)})} disabled={disabled} help={audio==='libopus'?'Opus uses 48000 Hz. Choose that explicitly when encoding from a different source rate.':undefined}><option value="">Same as source</option>{contract.sampleRates.map(r=><option key={r} value={r} disabled={audio==='libopus'&&r!==48000||audio==='libmp3lame'&&r>48000}>{r.toLocaleString()} Hz{audio==='libopus'&&r!==48000||audio==='libmp3lame'&&r>48000?' · incompatible':''}</option>)}</Select>
  <Select id="audio-channels" label="Channels" value={s.channels??''} onChange={value=>patch({channels:number(value)})} disabled={disabled}><option value="">Same as source</option><option value="1">Mono</option><option value="2">Stereo</option></Select>
  </>}
- </div><p className="field-help">Higher bitrates and lossless formats cannot restore missing detail.</p></Disclosure>
+ </div></Disclosure>
  {c.planError&&<p className="selection-error" role="alert">{displayPathText(c.planError)}</p>}
- <div className="download-plan" aria-live="polite">{c.plan?<><p>{c.plan.audioTrack?c.plan.summary.split(' · Audio: ')[0]+' · Audio: '+audioTrackLabel(c.plan.audioTrack,m.audioTracks):c.plan.summary}</p>{(c.plan.uncertain||s.mode==='video'&&v&&(!v.height||!v.fps))&&<p className="field-help">Some source details aren't available yet. The downloaded streams will be checked.</p>}<Disclosure className="field-help"><summary>Plan details</summary><p>{c.plan.merge?'Separate streams will be downloaded and merged. ':''}{!c.plan.uncertain&&c.plan.videoEncoder?`Video: ${c.plan.copyVideo?'copy':encoderLabel(c.plan.videoEncoder)}. `:''}{!c.plan.uncertain&&c.plan.audioEncoder?`Audio: ${c.plan.copyAudio?'copy':encoderLabel(c.plan.audioEncoder)}.`:c.plan.uncertain?'':'No audio.'}{c.plan.uncertain?' Source details are incomplete; the plan is revalidated against the downloaded streams.':''}</p></Disclosure></>:<p className="field-help">{c.planning?'Checking output settings…':'Choose valid settings to see the download plan.'}</p>}</div></section>
- <section className="workflow-section destination-section" aria-labelledby="download-destination"><h2 id="download-destination">Destination</h2><p className="field-help download-path" dir="auto">{c.folder?displayPath(`${c.folder}\\${c.name}.${s.format}`):'Choose the output location and filename in the Save dialog. Existing files are protected.'}</p><button type="button" className="button button-primary" disabled={disabled||!c.plan||Boolean(c.planError)} onClick={()=>void c.start()}>{c.pending?'Preparing…':c.queueBusy?'Add to queue':`Download ${s.format.toUpperCase()}`}</button></section>
- </>}
- {c.otherBusy&&<p className="field-help" role="status">Another conversion is active. Finish or cancel it before downloading.</p>}
- {!active(c.job)&&c.lastEntry?.status==='waiting'&&<section className="process-status"><QueueNotice entry={c.lastEntry}/></section>}
- <DownloadStatus controller={c}/>
- {c.capabilities&&<Disclosure className="engine-details field-help"><summary>Supported links and engines</summary><p>yt-dlp {c.capabilities.ytDlp} · Deno {c.capabilities.deno} · bundled FFmpeg / FFprobe</p><p>Site support varies. One completed item at a time. No playlists, live streams, login/cookie imports, DRM bypass or automatic engine updates.</p></Disclosure>}
+ <div className="download-plan" aria-live="polite">
+  {c.planning&&<p className="field-help">Checking output settings…</p>}
+  {c.plan&&(c.plan.uncertain||s.mode==='video'&&v&&(!v.height||!v.fps))&&<p className="field-help">Some source details aren't available yet. The downloaded streams will be checked.</p>}
+ </div>
  </div>;
 }

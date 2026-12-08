@@ -35,6 +35,7 @@ test('every exposed native command has an explicit local capability',async()=>{
   'allow-read-dropped-signature-image',
   'allow-list-saved-signatures',
   'allow-use-saved-signature',
+  'allow-rename-saved-signature',
   'allow-delete-saved-signature',
   'allow-adjust-signature-image',
   'allow-create-signature-asset',

@@ -33,12 +33,14 @@ try{
  assert.equal(await run("document.querySelector('.job-card h3').textContent"),'Secret Cookie recipe final.webm');
  assert.equal(await run("[...document.querySelectorAll('.history-disclosure')].every(b=>b.getAttribute('aria-expanded')==='false')"),true);
  const collapsed=await run(preview);assert.deepEqual(collapsed.slice(2),[88,80]);
- assert.equal(await run(`(()=>{const row=${card}.querySelector('.job-card-summary').getBoundingClientRect(),p=${card}.querySelector('.file-preview').getBoundingClientRect();return (p.top+p.height/2)-(row.top+row.height/2)})()`),-4);
+ assert.equal(await run(`(()=>{const row=${card}.querySelector('.job-card-summary').getBoundingClientRect(),p=${card}.querySelector('.file-preview').getBoundingClientRect();return p.top-row.top})()`),0);
+ assert.equal(await run(`${card}.querySelector('.queue-destination').checkVisibility()`),false);
  await shot('history-collapsed');await run(toggle);await wait();assert.deepEqual(await run(preview),collapsed,'thumbnail moved on expansion');
  assert.equal(await run(expanded),'true');await shot('history-expanded');
  assert.equal(await run(`${card}.querySelector('.download-diagnostics').open`),false);
  await run(`${card}.querySelector('.download-diagnostics summary').click()`);await wait();assert.equal(await run(expanded),'true');assert.deepEqual(await run(preview),collapsed);
- await run(`${card}.querySelector('.file-location summary').click()`);await wait();assert.equal(await run(expanded),'true');
+ assert.ok(await run(`${card}.querySelector('.job-source-details .queue-source').checkVisibility()`));
+ assert.equal(await run(`${card}.querySelector('.job-source-details summary')===null`),true);
  await run(`${card}.querySelector('.queue-actions button').click()`);assert.equal(await run(expanded),'true');assert.equal(await run("fixture.calls.at(-1).cmd"),'history_open');
  assert.equal(await run("document.querySelectorAll('.job-card')[1].querySelector('.download-diagnostics')===null"),true);
  await run(`(()=>{const r=document.createRange();r.selectNodeContents(${card}.querySelector('h3'));getSelection().removeAllRanges();getSelection().addRange(r);${card}.querySelector('h3').click()})()`);assert.equal(await run(expanded),'true');await run('getSelection().removeAllRanges()');
@@ -46,6 +48,13 @@ try{
  assert.equal(await run(`${card}.querySelector('.job-card-details').inert&&document.activeElement===${card}.querySelector('.history-disclosure')`),true);
  await cdp('Input.dispatchKeyEvent',{type:'keyDown',key:'Enter',code:'Enter',text:'\r',unmodifiedText:'\r',windowsVirtualKeyCode:13},sessionId);await cdp('Input.dispatchKeyEvent',{type:'keyUp',key:'Enter',code:'Enter',windowsVirtualKeyCode:13},sessionId);await wait();assert.equal(await run(expanded),'true');
  for(let n=0;n<8;n++)await run(toggle);await wait();assert.equal(await run(expanded),'true');assert.deepEqual(await run(preview),collapsed);
+ await run(`${card}.querySelector('[aria-label="Remove from History"]').click()`);
+ await until("document.querySelector('dialog[open]')");
+ assert.ok(await run("document.querySelector('.removal-dialog-footer button:last-child').disabled"));
+ await run("document.querySelector('dialog button[title=\"Remove from the list\"]').click()");
+ await until("!document.querySelector('dialog[open]')");
+ assert.deepEqual(await run("fixture.calls.findLast(call=>call.cmd==='history_change').args.change"),{action:'remove',id:'complete'});
+ assert.equal(await run("fixture.calls.some(call=>call.cmd==='history_delete')"),false);
  // Read actual computed foreground/background colors, with alpha composited over each theme.
  const contrast=[];
  for(const theme of ['light','dark'])for(const glass of [false,true]){
@@ -66,12 +75,12 @@ try{
  assert.ok(await run(`${card}.querySelector('.download-diagnostics').textContent.includes('ERROR: extractor')`));
  await run(`${card}.querySelector('.download-diagnostics summary').click()`);await wait();assert.equal(await run(expanded),'true');
  await run(`${card}.querySelector('.queue-actions button').click()`);assert.equal(await run("fixture.calls.at(-1).cmd"),'cancel');assert.equal(await run(expanded),'true');
- assert.equal(await run(`${card}.querySelector('.queue-actions').textContent.includes('Remove')`),false);
+ assert.equal(await run(`${card}.querySelector('[aria-label="Remove from Queue"]')!==null`),false);
  const waiting="document.querySelectorAll('.job-card')[1]";
  assert.equal(await run(`${waiting}.querySelector('.queue-actions').textContent.includes('Move up')`),true);
  await run(`[...${waiting}.querySelectorAll('button')].find(b=>b.textContent.startsWith('Move down')).click()`);assert.equal(await run("fixture.calls.at(-1).cmd"),'move');
  assert.deepEqual(await run('fixture.calls.at(-1).args'),{id:'queue-1',direction:1});
- await run(`[...${waiting}.querySelectorAll('button')].find(b=>b.textContent==='Remove').click()`);assert.deepEqual(await run('fixture.calls.at(-1)'),{cmd:'remove',args:'queue-1'});
+ await run(`${waiting}.querySelector('[aria-label="Remove from Queue"]').click()`);assert.deepEqual(await run('fixture.calls.at(-1)'),{cmd:'remove',args:'queue-1'});
  await run("[...document.querySelectorAll('.job-card')[4].querySelectorAll('button')].find(b=>b.textContent==='Open folder').click()");assert.deepEqual(await run('fixture.calls.at(-1)'),{cmd:'open',args:{id:'queue-4',folder:true}});
  assert.equal(await run("[...document.querySelectorAll('.job-card')[3].querySelectorAll('button')].find(b=>b.textContent==='Cancelling…').disabled"),true);
  assert.equal(await run("[...document.querySelectorAll('.job-card')[7].querySelectorAll('button')].some(b=>b.textContent==='Open output')"),false);
@@ -86,7 +95,103 @@ try{
  for(const width of [640,320]){await cdp('Emulation.setDeviceMetricsOverride',{width,height:800,deviceScaleFactor:1,mobile:false},sessionId);await wait();assert.equal(await run("document.querySelector('main').scrollWidth<=document.querySelector('main').clientWidth+1"),true);await shot('queue-'+width);}
  await run("document.documentElement.style.fontSize='200%'");await wait();assert.equal(await run("document.querySelector('main').scrollWidth<=document.querySelector('main').clientWidth+1"),true);await shot('queue-320-large-text');
  await run("fixture.view('History')");await until("document.querySelector('h1').textContent==='History'");await run("fixture.view('Queue')");await until("document.querySelector('h1').textContent==='Queue'");assert.equal(await run(expanded),'false');
+ const measureHeader=`(()=>{const card=document.querySelector('.file-container'),preview=card.querySelector('.file-preview').getBoundingClientRect();
+   const header=card.querySelector('.file-summary-header'),top=card.getBoundingClientRect().top;
+   const footer=card.querySelector('.file-summary-footer')?.getBoundingClientRect();
+   const bottom=footer?.top??card.getBoundingClientRect().bottom;
+   const content=header.querySelector('.file-summary-content').getBoundingClientRect(),actions=header.querySelector('.file-summary-actions').getBoundingClientRect();
+   return {offset:preview.top-top,height:footer?.height??0,centered:Math.abs((preview.top+preview.bottom)-(top+bottom))<2,
+     beside:preview.right<=content.left,right:Math.abs(actions.right-header.getBoundingClientRect().right)<1,
+     sameRow:Math.abs((actions.top+actions.bottom)-(preview.top+preview.bottom))<2};})()`;
+ const imageListStyles=new Map();
+ for(const [tool,primary,adjacent,list] of [
+   ['Converter','Convert file','Replace',false],['Sign PDF','Save','Edit',false],
+   ['Images to PDF','Create PDF','Add images',true],['Merge PDF','Merge PDF','Add PDFs',true],
+ ]){
+  await run(`fixture.view(${JSON.stringify(tool)})`);
+  await until("document.querySelector('h1').textContent==="+JSON.stringify(tool));
+  for (const theme of ['light','dark']){
+   await run(`document.documentElement.dataset.theme='${theme}';document.documentElement.removeAttribute('data-glass')`);
+   const controls=await run(`(()=>{const main=document.querySelector('main'),container=main.querySelector('.file-container'),actions=container.querySelector('.file-summary-actions');
+    const primary=[...actions.children].find(b=>b.textContent===${JSON.stringify(primary)});
+    return {contained:main.scrollWidth<=main.clientWidth+1,adjacent:primary.nextElementSibling.textContent,
+      enabled:!primary.disabled,color:getComputedStyle(primary).backgroundColor};})()`);
+   assert.deepEqual(controls,{contained:true,adjacent,enabled:true,color:'rgb(66, 133, 244)'},tool+'/'+theme);
+   const alignment=await run(measureHeader);
+   assert.ok(alignment.centered&&alignment.beside&&alignment.right,JSON.stringify({tool,theme,alignment}));
+   if(list){
+    const layout=await run(`(()=>{const list=document.querySelector('.image-pdf-list'),style=getComputedStyle(list),row=getComputedStyle(list.querySelector('.file-summary'));
+     const container=list.closest('.file-container'),divider=container.querySelector('.file-settings-section');
+     return {unframed:style.borderTopWidth==='0px'&&style.backgroundColor==='rgba(0, 0, 0, 0)',
+       divided:getComputedStyle(list.closest('.file-summary-footer')).borderTopWidth==='1px'&&getComputedStyle(divider).borderTopWidth==='1px',
+       rounded:row.borderRadius===getComputedStyle(container).borderRadius&&parseFloat(row.borderRadius)>0,
+       outlined:parseFloat(getComputedStyle(list.querySelector('button:nth-child(2)')).borderTopWidth)>0,
+       spacing:[row.padding,row.gap,style.padding,style.gap,style.maxHeight,style.overflowY]};})()`);
+    assert.ok(layout.unframed&&layout.divided&&layout.rounded&&layout.outlined,JSON.stringify({tool,theme,layout}));
+    assert.equal(layout.spacing[0],'12px');
+    if(tool==='Images to PDF')imageListStyles.set(theme,layout.spacing);
+    else assert.deepEqual(layout.spacing,imageListStyles.get(theme));
+   }
+  }
+  await run("document.documentElement.style.fontSize='100%'");
+  await cdp('Emulation.setDeviceMetricsOverride',{width:1100,height:800,deviceScaleFactor:1,mobile:false},sessionId);
+  const wide=await run(measureHeader);
+  assert.ok(wide.centered&&wide.beside&&wide.right&&wide.sameRow,JSON.stringify({tool,wide}));
+  assert.deepEqual(await run(`(()=>{const card=document.querySelector('.file-container'),style=getComputedStyle(card);
+   const title=card.querySelector('.selected-file-name'),subtitle=title.nextElementSibling;
+   return [style.paddingLeft,style.paddingRight,subtitle.getBoundingClientRect().top-title.getBoundingClientRect().bottom];})()`),['24px','24px',0]);
+  if(tool==='Converter'){
+   assert.ok(await run(`(()=>{const heading=document.querySelector('#output-heading'),select=document.querySelector('#output-format');
+    const [details,formats]=heading.parentElement.querySelectorAll('details');
+    return heading.textContent==='Output'&&heading.closest('.file-container')&&
+     select.getBoundingClientRect().top-heading.getBoundingClientRect().bottom===parseFloat(getComputedStyle(heading).marginBottom)&&
+     parseFloat(getComputedStyle(heading).marginBottom)>0&&details.nextElementSibling===formats&&
+     details.querySelector('summary').textContent==='Conversion details'&&formats.querySelector('summary').textContent==='Supported formats';})()`));
+   await run("document.querySelectorAll('.output-section summary').forEach(summary=>summary.click())");await wait();
+   assert.ok(await run("[...document.querySelectorAll('.output-section details')].every(details=>details.open)"));
+  }
+  if(tool==='Images to PDF'){
+   await run("document.querySelector('.file-settings-section summary').click()");
+   await wait();
+   const tall=await run(measureHeader);
+   assert.ok(tall.height>wide.height&&tall.offset===wide.offset&&tall.centered,JSON.stringify({wide,tall}));
+  }
+  await cdp('Emulation.setDeviceMetricsOverride',{width:320,height:800,deviceScaleFactor:1,mobile:false},sessionId);
+  await run("document.documentElement.style.fontSize='200%'");
+  if(list){
+   await until("document.querySelectorAll('.image-pdf-list > li').length===100");
+   assert.ok(await run(`(()=>{const list=document.querySelector('.image-pdf-list'),first=list.firstElementChild,last=list.lastElementChild;
+     const main=document.querySelector('main'),before=main.scrollTop;list.scrollTop=list.scrollHeight;
+     const reachedEnd=Math.abs(list.scrollHeight-list.clientHeight-list.scrollTop)<2;
+     list.scrollTop=0;
+     return list.scrollHeight>list.clientHeight&&list.scrollWidth<=list.clientWidth+1&&reachedEnd&&main.scrollTop===before&&
+     first.querySelector('button').disabled&&last.querySelector('button:nth-child(2)').disabled&&Boolean(first.querySelector('button svg'));})()`),tool);
+   await run("document.querySelector('.image-pdf-list li:first-child button:nth-child(2)').click()");
+   await until("document.querySelector('.image-pdf-list li:first-child h3').textContent.startsWith('Document 2.')");
+   await run("document.querySelector('.image-pdf-list li:nth-child(2) button:first-child').click()");
+   await until("document.querySelector('.image-pdf-list li:first-child h3').textContent.startsWith('最終版')");
+  }
+ }
+ await run("showFeatureResult('completed')");
+ await until("document.querySelector('.feature-result h3')?.textContent==='Ordered report.pdf'");
+ const resultCard="document.querySelector('.feature-result .job-card')";
+ assert.ok(await run(`${resultCard}.querySelector('.job-card-details').hidden`));
+ await run("showFeatureResult('failed')");
+ await until(`${resultCard}.querySelector('[role=alert]')?.textContent==='Choose a different destination.'`);
+ assert.equal(await run("document.querySelectorAll('.feature-result .job-card').length"),1);
+ for(const [tool,settings] of [['Converter','#output-format'],['Images to PDF','#pdf-page-size'],['Merge PDF','#merge-files-heading']]){
+  await run(`fixture.view(${JSON.stringify(tool)})`);
+  await until("document.querySelector('h1').textContent==="+JSON.stringify(tool));
+  await run("setFileCount(0)");
+  await until("!document.querySelector('.file-summary-footer')");
+  await run("setFileCount(1)");
+  await until(`Boolean(document.querySelector(${JSON.stringify(settings)}))&&Boolean(document.querySelector('.file-summary-footer'))`);
+  await run("document.querySelector('.file-container button.button-icon').click()");
+  await until("!document.querySelector('.file-summary-footer')");
+  assert.ok(await run("document.querySelector('.file-container h2').textContent.startsWith('Choose or drop')"),tool);
+  if(tool==='Merge PDF')assert.equal(await run(`${resultCard}.querySelector('[role=alert]').textContent`),'Choose a different destination.');
+ }
  for(const [mode,count] of [['demo',1],['empty',0],['one',1],['many',40]]){await load(mode);assert.equal(await run("document.querySelectorAll('.job-card').length"),count);if(mode==='many')assert.ok(await run("document.querySelector('.queue-pagination').textContent.includes('13')"));}
  await writeFile(path.join(out,'results.json'),JSON.stringify({titleFallback:true,thumbnailPositionStable:true,nestedInteraction:true,queueProgressStable:true,actions:true,hover:true,reducedMotion:true,responsive:true,contrast},null,2));
- console.log('History/Queue rendered card checks passed; reports/screenshots: '+out);
+ console.log('History, Queue, feature results and file workflow layout checks passed; reports/screenshots: '+out);
 }finally{ws?.close();child.kill();await server.close();}

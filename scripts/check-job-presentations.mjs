@@ -12,9 +12,10 @@ assert.equal(new Set(references).size,references.length);
 for(const path of references){assert.ok(path.startsWith('demo-images/'));await access(path);}
 for(const name of screenshots)assert.ok(references.includes(`demo-images/${name}`));
 
-const server=await createServer({server:{middlewareMode:true},appType:'custom'});
+const server=await createServer({server:{middlewareMode:true,hmr:false,ws:false,watch:null},optimizeDeps:{noDiscovery:true,include:[]},appType:'custom'});
 try {
- const {JobStatus,ConversionActions}=await server.ssrLoadModule('/src/converter/ConversionControls.tsx');
+ const {JobStatus}=await server.ssrLoadModule('/src/converter/ConversionControls.tsx');
+ const {FeatureResultCard}=await server.ssrLoadModule('/src/queue/FeatureResult.tsx');
  const {DownloadStatus,default:Downloader}=await server.ssrLoadModule('/src/downloader/Downloader.tsx');
  const {QueueView,QueueNotice}=await server.ssrLoadModule('/src/queue/Queue.tsx');
  const {initialSettings}=await server.ssrLoadModule('/src/downloader/model.ts');
@@ -34,9 +35,9 @@ try {
  assert.match(conversion,/Encoding fixture/);assert.match(conversion,/Cancel conversion/);assert.match(conversion,/<progress/);
  const download=render(h(DownloadStatus,{controller:{job:{stage:'downloading',message:'Transferring fixture',percent:null,bytes:null,total:null,speed:null},cancel:noop}}));
  assert.match(download,/Transferring fixture/);assert.match(download,/<progress/);assert.match(download,/>Cancel</);
- const validation=render(h(ConversionActions,{file:null,controller:{canConvert:false,error:'Selection validation fixture',probeError:'Input inspection fixture',job:null}}));
- assert.match(validation,/Selection validation fixture/);assert.match(validation,/Input inspection fixture/);
- const inspection=render(h(Downloader,{controller:{settings:initialSettings,url:'',inspection:null,job:null,error:'URL validation fixture',inspectionError:'Link inspection fixture',inspect:noop}}));
- assert.match(inspection,/URL validation fixture/);assert.match(inspection,/Link inspection fixture/);
- console.log(`${references.length} unique README images resolve; terminal results remain in Queue, active progress and inline errors remain on feature pages (SSR).`);
+ const validation=render(h(FeatureResultCard,{entry:{...entry,status:'failed',stage:'Input inspection fixture',destination:''}}));
+ assert.match(validation,/role="alert"[^>]*>Input inspection fixture/);
+ const inspection=render(h(Downloader,{controller:{settings:initialSettings,url:'',inspection:null,job:null,error:'Downloader unavailable fixture',inspect:noop}}));
+ assert.match(inspection,/Downloader unavailable fixture/);
+ console.log(`${references.length} unique README images resolve. Queue and feature results, progress, and errors render in the shared cards (SSR).`);
 } finally {await server.close();}

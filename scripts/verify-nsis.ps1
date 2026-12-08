@@ -41,8 +41,11 @@ foreach($resource in $config.bundle.resources.PSObject.Properties){
 }
 $embedded=Get-ChildItem $out -Recurse -Filter MicrosoftEdgeWebView2RuntimeInstaller.exe | Select-Object -First 1
 if(-not $embedded){throw 'Offline WebView2 installer missing.'}
-$original=Get-ChildItem (Join-Path $project 'src-tauri/target/.tauri/x64') -Recurse -Filter '*.exe' | Select-Object -First 1
-if((Get-FileHash $embedded.FullName).Hash -ne (Get-FileHash $original.FullName).Hash){throw 'Offline WebView2 payload mismatch.'}
+$embeddedHash=(Get-FileHash -LiteralPath $embedded.FullName).Hash
+# Tauri keeps offline installers from multiple builds in GUID-named folders.
+$original=Get-ChildItem -LiteralPath (Join-Path $project 'src-tauri/target/.tauri/x64') -Recurse -Filter 'MicrosoftEdgeWebView2RuntimeInstallerX64.exe' -File |
+ Where-Object { (Get-FileHash -LiteralPath $_.FullName).Hash -eq $embeddedHash } | Select-Object -First 1
+if(-not $original){throw 'Offline WebView2 payload does not match any cached x64 installer.'}
 # Materialize the effective post-install layout without executing NSIS/hooks.
 # The one Cargo host starts at root in the archive; the hook relocates it.
 $layout=Join-Path $project ('.engine-cache/staged app with spaces/'+[Guid]::NewGuid().ToString('N'))

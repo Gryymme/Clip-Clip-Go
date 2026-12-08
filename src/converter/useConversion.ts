@@ -9,7 +9,7 @@ import type {NativeFile, SelectionAction, SelectionState} from './selection';
 import {chooseQueueDestination, selectPdfs, startMergePdf, claimPdfDrop, claimDrop, configureEngines, probeMedia, probeImage, probePdf, selectImages, startImagesPdf, startConversion} from './native';
 import {isEngineFormat, isImageFormat, isTextFormat, isImageFile, isMediaFile, nativeError} from './conversion';
 import type {EngineReport, MediaInfo, ImageInfo, PdfInfo} from './conversion';
-import {useQueue, queue, submitConversion} from '../queue/session';
+import {featureResults, useQueue, queue, submitConversion} from '../queue/session';
 
 export function useConversion(selection: SelectionState, dispatch: Dispatch<SelectionAction>, imagesPage = false) {
   const [engine, setEngine] = useState<EngineReport | null>(null);
@@ -27,7 +27,6 @@ export function useConversion(selection: SelectionState, dispatch: Dispatch<Sele
   const [adding, setAdding] = useState(false);
   const [probing, setProbing] = useState(false);
   const [probeError, setProbeError] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
   const [starting, setStarting] = useState(false);
   const initialRequest = useRef<Promise<EngineReport> | null>(null);
   const operation = useRef(false);
@@ -49,20 +48,25 @@ export function useConversion(selection: SelectionState, dispatch: Dispatch<Sele
   const path = selection.file?.path, mediaInput = isMediaFile(selection.file), imageInput = isImageFile(selection.file), pdfInput = selection.file?.format === 'pdf';
   useEffect(() => {
     let live = true;
-    if (busy) { setProbing(false); return; }
     setProbe(null); setImageProbe(null); setPdfProbe(null); setProbeError(null);
     if (!path || (!mediaInput && !imageInput && !pdfInput) || (mediaInput && !engine?.ready) || engineLoading) { setProbing(false); return; }
     setProbing(true);
     const request = pdfInput ? probePdf(path).then(info => { if (live) setPdfProbe({path, info}); }) : imageInput
       ? probeImage(path).then(info => { if (live) setImageProbe({path, info}); })
       : probeMedia(path).then(media => { if (live) setProbe({path, media}); });
-    request.catch(cause => { if (live) setProbeError(nativeError(cause)); }).finally(() => { if (live) setProbing(false); });
+    request.catch(cause => {
+      if (live) {
+        const message = nativeError(cause);
+        setProbeError(message);
+        featureResults.fail('Converter', message, {title:selection.file!.name, source:path});
+      }
+    }).finally(() => { if (live) setProbing(false); });
     return () => { live = false; };
-  }, [path, selection.file, mediaInput, imageInput, pdfInput, engine, engineLoading, busy]);
+  }, [path, selection.file, mediaInput, imageInput, pdfInput, engine, engineLoading]);
   const configure = useCallback(async (source:'bundled') => {
     if (operation.current || busy || selection.selecting || probing) return;
-    operation.current = true; setEngineLoading(true); setError(null);
-    try { setEngine(await configureEngines(source)); } catch (cause) { setError(nativeError(cause)); }
+    operation.current = true; setEngineLoading(true);
+    try { setEngine(await configureEngines(source)); } catch (cause) { featureResults.fail('Converter', nativeError(cause)); }
     finally { operation.current = false; setEngineLoading(false); }
   }, [busy, selection.selecting, probing]);
   const media = probe?.path === path ? probe?.media ?? null : null;
@@ -78,7 +82,8 @@ export function useConversion(selection: SelectionState, dispatch: Dispatch<Sele
   const canConvert = Boolean((textReady || (mediaInput && engine?.ready && media && availability?.available && isEngineFormat(selection.output) && (selection.output !== 'gif' || gifSize)) || (imageInput && image && isImageFormat(selection.output))) && !busy && !adding && !engineLoading && !probing && !selection.selecting);
   async function start() {
     if (operation.current || !canConvert || !selection.file || (!isEngineFormat(selection.output) && !isImageFormat(selection.output) && !isTextFormat(selection.output) && selection.output !== 'pdf')) return;
-    operation.current = true; setStarting(true); setError(null); dispatch({type:'lock', locked:true});
+    const input = {title:selection.file.name, source:selection.file.path};
+    operation.current = true; setStarting(true); dispatch({type:'lock', locked:true});
     try {
       const snapshot = structuredClone({file:selection.file, format:selection.output, pages:pdfPages, gif:gifOptions});
       const thumbnail = {category:snapshot.file.category, state:preview.state.status==='ready'?preview.state:{status:'idle' as const,path:snapshot.file.path}};
@@ -86,32 +91,32 @@ export function useConversion(selection: SelectionState, dispatch: Dispatch<Sele
       const destination = await chooseQueueDestination(`${snapshot.file.name.replace(/\.[^.]+$/, '')}${folderOutput ? '-pages' : '_converted.' + snapshot.format}`, snapshot.format, folderOutput);
       if (destination) setSubmittedId(submitConversion('Converter', `${snapshot.file.name} → ${snapshot.format.toUpperCase()}`, snapshot.file.path, destination, snapshot,
         s => startConversion(s.file.path, s.format, destination, s.pages, s.gif), thumbnail));
-    } catch (cause) { setError(nativeError(cause)); }
+    } catch (cause) { featureResults.fail('Converter', nativeError(cause), input); }
     finally { operation.current = false; setStarting(false); }
   }
   async function chooseImages(paths?:string[]) {
     if (operation.current || busy || probing || engineLoading || selection.selecting) return;
-    operation.current = true; setAdding(true); setError(null);
+    operation.current = true; setAdding(true);
     try {
-      if (paths) { const result = await claimDrop(paths, true); const appended = appendDroppedImages(images, result.files); setImages(appended.files); const rejected = [...result.rejected, ...appended.rejected]; if (rejected.length) setError(rejected.join(' ')); }
+      if (paths) { const result = await claimDrop(paths, true); const appended = appendDroppedImages(images, result.files); setImages(appended.files); const rejected = [...result.rejected, ...appended.rejected]; if (rejected.length) featureResults.fail('Images to PDF', rejected.join(' ')); }
       else { const added = await selectImages(); if (added) setImages(previous => addImages(previous, added)); }
-    } catch (cause) { setError(cause instanceof Error ? cause.message : nativeError(cause)); }
+    } catch (cause) { featureResults.fail('Images to PDF', cause instanceof Error ? cause.message : nativeError(cause)); }
     finally { operation.current = false; setAdding(false); }
   }
   async function startImagePdf() {
     if (operation.current || busy || adding || !images.length || pageSizeError || probing || engineLoading || selection.selecting) return;
-    operation.current = true; setStarting(true); setError(null); dispatch({type:'lock', locked:true});
+    operation.current = true; setStarting(true); dispatch({type:'lock', locked:true});
     try {
       const snapshot = structuredClone({paths:images.map(f => f.path), size:sizePayload(pageSize, customSize)});
       const destination = await chooseQueueDestination('images.pdf', 'pdf');
       if (destination) setSubmittedId(submitConversion('Images to PDF', `${snapshot.paths.length} images → PDF`, snapshot.paths.join('\n'), destination, snapshot,
         s => startImagesPdf(s.paths, s.size, destination)));
-    } catch (cause) { setError(nativeError(cause)); }
+    } catch (cause) { featureResults.fail('Images to PDF', nativeError(cause)); }
     finally { operation.current = false; setStarting(false); }
   }
   async function chooseMergeFiles(paths?:string[]) {
     if (operation.current || busy || adding || probing || engineLoading || selection.selecting) return;
-    operation.current = true; setAdding(true); setError(null);
+    operation.current = true; setAdding(true);
     try {
       const picked = paths ? await claimPdfDrop(paths) : {files:await selectPdfs() ?? [], rejected:[]};
       const next = [...mergeFiles], rejected = [...picked.rejected];
@@ -119,10 +124,14 @@ export function useConversion(selection: SelectionState, dispatch: Dispatch<Sele
         if (next.some(f => f.path.toLowerCase() === file.path.toLowerCase())) continue;
         if (next.length >= 100) { rejected.push(`${file.name}: the 100-PDF limit has been reached.`); continue; }
         try { const info = await probePdf(file.path); next.push({...file, pages:info.pages}); }
-        catch (cause) { next.push({...file, issue:nativeError(cause)}); }
+        catch (cause) {
+          const issue = nativeError(cause);
+          next.push({...file, issue});
+          featureResults.fail('Merge PDF', issue, {title:file.name, source:file.path});
+        }
       }
-      setMergeFiles(next); if (rejected.length) setError(rejected.join(' '));
-    } catch (cause) { setError(nativeError(cause)); }
+      setMergeFiles(next); if (rejected.length) featureResults.fail('Merge PDF', rejected.join(' '));
+    } catch (cause) { featureResults.fail('Merge PDF', nativeError(cause)); }
     finally { operation.current = false; setAdding(false); }
   }
   const mergePages = mergeFiles.reduce((n, f) => n + (f.pages ?? 0), 0);
@@ -131,12 +140,12 @@ export function useConversion(selection: SelectionState, dispatch: Dispatch<Sele
   const canMerge = mergeFiles.length >= 2 && mergeFiles.every(f => f.pages && !f.issue) && !mergeLimitError && !busy && !adding && !probing && !engineLoading && !selection.selecting;
   async function startMerge() {
     if (operation.current || !canMerge) return;
-    operation.current = true; setStarting(true); setError(null); dispatch({type:'lock', locked:true});
+    operation.current = true; setStarting(true); dispatch({type:'lock', locked:true});
     try {
       const paths = mergeFiles.map(f => f.path);
       const destination = await chooseQueueDestination('merged.pdf', 'pdf');
       if (destination) setSubmittedId(submitConversion('Merge PDF', `${paths.length} PDFs → merged PDF`, paths.join('\n'), destination, paths, s => startMergePdf(s, destination)));
-    } catch (cause) { setError(nativeError(cause)); }
+    } catch (cause) { featureResults.fail('Merge PDF', nativeError(cause)); }
     finally { operation.current = false; setStarting(false); }
   }
   async function cancel() {
@@ -146,11 +155,11 @@ export function useConversion(selection: SelectionState, dispatch: Dispatch<Sele
   return {queueBusy, lastEntry, gifOptions, setGifOptions, gifSize, mergeFiles, mergePages, mergeLimitError, canMerge, chooseMergeFiles, startMerge,
     removeMergeFile:(index:number) => { if (!busy && !adding) setMergeFiles(previous => previous.filter((_,i) => i !== index)); },
     moveMergeFile:(index:number, direction:-1|1) => { if (!busy && !adding) setMergeFiles(previous => moveImage(previous, index, direction)); },
-    customSize, setCustomSize, pageSizeError, selectionError:setError, imagePreviews:imagePreviews.states, failImagePreview:imagePreviews.fail,
+    customSize, setCustomSize, pageSizeError, imagePreviews:imagePreviews.states, failImagePreview:imagePreviews.fail,
     engine, engineLoading, media, image, pdf, preview, pdfPages, setPdfPages, rangeError,
-    outputIsFolder:pdfInput && (selection.output === 'png' || selection.output === 'jpg'), images, pageSize, setPageSize, adding, chooseImages, startImagePdf,
+    images, pageSize, setPageSize, adding, chooseImages, startImagePdf,
     removeImage:(index:number) => { if (!busy && !adding) setImages(previous => previous.filter((_,i) => i !== index)); },
     moveImage:(index:number, direction:-1|1) => { if (!busy && !adding) setImages(previous => moveImage(previous, index, direction)); },
-    probing, probeError, error, job, busy, starting, cancelling, formats, availability, canConvert, configure, start, cancel};
+    probing, job, busy, starting, cancelling, formats, availability, canConvert, configure, start, cancel};
 }
 export type ConversionController = ReturnType<typeof useConversion>;

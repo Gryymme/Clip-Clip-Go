@@ -3,7 +3,6 @@ import {QueueNotice} from '../queue/Queue';
 import {displayPath, displayPathText} from '../pathDisplay';
 import type { ConversionController } from './useConversion';
 import { displayDuration, isImageFormat, isTextFormat, jobIsBusy } from './conversion';
-import type { SelectedFile } from './selection';
 
 export function EngineSetup({ controller: c, selecting }: { controller: ConversionController; selecting: boolean }) {
   const disabled = selecting || c.busy || c.engineLoading || c.probing;
@@ -26,18 +25,10 @@ export function JobStatus({ controller: c }: { controller: ConversionController 
     <button className="button button-secondary button-destructive" type="button" disabled={c.cancelling || job.phase === 'cancelling'} onClick={() => void c.cancel()}>{c.cancelling || job.phase === 'cancelling' ? 'Cancelling…' : 'Cancel conversion'}</button>
   </section>;
 }
-export function ConversionActions({ controller: c, file, imagesMode = false }: { controller: ConversionController; file: SelectedFile | null; imagesMode?: boolean }) {
-  const folder = !imagesMode && file?.format === 'pdf' && c.outputIsFolder;
-  const disabled = imagesMode ? !c.images.length || Boolean(c.pageSizeError) || c.busy || c.adding || c.engineLoading || c.probing : !c.canConvert;
-  return <>
-    {!imagesMode && c.probeError && <p className="selection-error" role="alert">{displayPathText(c.probeError)}</p>}
-    {c.error && <div className="process-status" role="alert"><p className="selection-error">{displayPathText(c.error)}</p></div>}
-    <section className="destination-section workflow-section" aria-labelledby="destination-heading">
-      <h2 id="destination-heading">Destination</h2>
-      <div className="destination-row"><p className="field-help" id="destination-help">{c.queueBusy ? 'Choose a destination to add this configured task to the queue.' : folder ? 'Name a new output folder in the Save dialog. Existing folders are protected.' : 'Choose a new filename in the Save dialog. Originals and existing files are protected.'}</p>
-        <button className="button button-primary" type="button" disabled={disabled} aria-describedby="destination-help" onClick={() => void (imagesMode ? c.startImagePdf() : c.start())}>{c.starting ? 'Preparing…' : c.queueBusy ? 'Add to queue' : imagesMode ? 'Create PDF' : 'Convert file'}</button>
-      </div>
-    </section>
-    <JobStatus controller={c} />
-  </>;
+export function ConversionAction({controller:c, label, disabled, onStart}:{
+  controller:ConversionController; label:string; disabled:boolean; onStart:()=>Promise<void>;
+}) {
+  return <button className="button button-primary" type="button" disabled={disabled} onClick={() => void onStart()}>
+    {c.starting ? 'Preparing…' : c.queueBusy ? 'Add to queue' : label}
+  </button>;
 }

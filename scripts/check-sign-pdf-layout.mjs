@@ -8,7 +8,7 @@ import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
 import {fileURLToPath} from 'node:url';
 
-const server = await createServer({appType:'custom', server:{middlewareMode:true, hmr:false, ws:false}, optimizeDeps:{noDiscovery:true, include:[]}});
+const server = await createServer({appType:'custom', server:{middlewareMode:true, hmr:false, ws:false, watch:null}, optimizeDeps:{noDiscovery:true, include:[]}});
 try {
   const {SignPdfPage} = await server.ssrLoadModule('/src/sign-pdf/SignPdfPage.tsx');
   const {EditorWorkspace} = await server.ssrLoadModule('/src/sign-pdf/SignPdfEditor.tsx');
@@ -21,6 +21,7 @@ try {
   const {highlighterColors} = await server.ssrLoadModule('/src/sign-pdf/drawingModel.ts');
   const {brushArt} = await server.ssrLoadModule('/src/sign-pdf/brushArt.ts');
   const {queue, submitSignPdfExport} = await server.ssrLoadModule('/src/queue/session.ts');
+  const {FeatureResultCard} = await server.ssrLoadModule('/src/queue/FeatureResult.tsx');
   const {textDefaults} = await server.ssrLoadModule('/src/sign-pdf/model.ts');
   const noop = () => {};
   const selection = {file:null, working:null, error:'', choose:noop, remove:noop, open:noop, setError:noop, exportPdf:noop,
@@ -66,7 +67,8 @@ try {
     assert.ok(layer.includes(brushArt[brush].hotspot.join(' ') + ', crosshair'));
   }
   const upload = render(h(SignPdfPage, {selection}));
-  const selected = render(h(SignPdfPage, {selection:{...selection, file, error:'Replacement PDF is encrypted.'}}));
+  const selected = render(h('div', null,h(SignPdfPage, {selection:{...selection, file}}),h('ul',null,
+    h(FeatureResultCard,{entry:{id:'replacement',type:'Sign PDF',title:file.name,status:'failed',stage:'Replacement PDF is encrypted.',percent:null,destination:'',source:file.path}}))));
   const staged = render(h(SignPdfPage, {selection:{...selection, file, draft:{...selection.draft,staged:true}}}));
   const demo = render(h(EditorWorkspace, {doc, onCloseRequest:{current:noop}}));
   const worst = render(h(EditorWorkspace, {doc:{...doc, name:filename, signed:true,
@@ -156,9 +158,7 @@ try {
   assert.match(dialog, /aria-label="Close Save your PDF edits\?"/);
   assert.match(dialog, /Do not save<\/button>.*Save and close/);
   assert.doesNotMatch(dialog, />Cancel<|>Discard</);
-  assert.match(staged, /Edit PDF/);
-  assert.match(staged, /Save PDF/);
-  assert.match(staged, /class="button button-secondary button-destructive button-file-remove"[^>]*>Remove/);
+  assert.match(staged, /Save<\/button><button[^>]*>Edit<\/button><button[^>]*aria-label="Remove selected PDF"/);
   assert.match(demo, /<main class="sign-editor"><header class="sign-document-bar">/);
   assert.match(worst, /font-weight:700;font-style:italic/);
   assert.match(toolbar, /aria-label="Bold"[^>]*aria-pressed="true"/);
@@ -210,8 +210,7 @@ try {
   assert.match(editorCss, /add-text-cursor\.svg'\) 15 15, text/);
   for (const name of ['Converter', 'ImagesToPdf', 'MergePdf']) {
     const source = await readFile('src/converter/' + name + '.tsx', 'utf8');
-    const removal = source.split('\n').find(line => line.includes('>Remove</button>'));
-    assert.match(removal ?? '', /button-secondary button-destructive button-file-remove/);
+    assert.match(source, /<RemoveButton\b/);
   }
   const savedWindow = globalThis.window;
   try {

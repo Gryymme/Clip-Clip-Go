@@ -1,11 +1,14 @@
 import Disclosure from '../components/Disclosure';
-import {DropSelection,EmptySelectionCard} from './SelectionCard';
+import {DropSelection,SelectionCard} from './SelectionCard';
 import {customSizeErrors,displayDimension,editDimension,changeUnit,changeDpi,type Unit,type PageSize} from './pageSize';
 import { useRef } from 'react';
 import type { ConversionController } from './useConversion';
-import { ConversionActions } from './ConversionControls';
+import { ConversionAction, JobStatus } from './ConversionControls';
 import { FileCard } from './FileSummary';
 import { identifyFile } from './formats';
+import Icon from '../components/Icon';
+import RemoveButton from '../components/RemoveButton';
+import {featureResults} from '../queue/session';
 
 export default function ImagesToPdf({ conversion: c, selecting }: { conversion: ConversionController; selecting: boolean }) {
   const addButton = useRef<HTMLButtonElement>(null);
@@ -15,22 +18,21 @@ export default function ImagesToPdf({ conversion: c, selecting }: { conversion: 
     c.removeImage(index);
     requestAnimationFrame(() => (document.getElementById(`image-remove-${Math.min(index,c.images.length-2)}`) ?? addButton.current)?.focus());
   }
-  return <div className="converter">
-    <section className="workflow-section" aria-labelledby="images-pdf-heading">
-      <h2 id="images-pdf-heading">Image pages <span className="quiet-count">({c.images.length})</span></h2>
-      <DropSelection multiple locked={locked || c.engineLoading || c.probing} onDrop={c.chooseImages} onError={c.selectionError}>
-        <EmptySelectionCard title={c.images.length?'Add more image pages':'Choose images for your PDF'} description="Drop still images here, or choose files. One image per page, in list order (up to 100)." actions={<button className={`button ${c.images.length?'button-secondary':'button-primary'}`} type="button" ref={addButton} disabled={locked || c.engineLoading || c.probing} onClick={()=>void c.chooseImages()}>{c.adding?'Choosing…':c.images.length?'Add images':'Choose images'}</button>} />
-      </DropSelection>
-      <ol className="image-pdf-list" aria-label="Image page order" tabIndex={c.images.length ? 0 : undefined}>{c.images.map((file,index) => <li key={file.path}>
+  const settings = <>
+    <section aria-labelledby="images-pdf-heading">
+      <h3 id="images-pdf-heading">Selected Images <span className="quiet-count">({c.images.length})</span></h3>
+      <ol className="image-pdf-list" aria-label="Image page order" tabIndex={c.images.length ? 0 : undefined}>
+        {c.images.map((file,index) => <li key={file.path}>
         <FileCard file={{...file,...identifyFile(file.name)!}} preview={c.imagePreviews?.[file.path] ?? {status:'loading',path:file.path}} onPreviewError={() => c.failImagePreview(file.path)} actions={
         <div className="image-pdf-actions" role="group" aria-label={`Page ${index+1}: ${file.name}`}>
-          <button type="button" className="button button-quiet" disabled={locked || index === 0} onClick={() => c.moveImage(index,-1)}>Move up</button>
-          <button type="button" className="button button-quiet" disabled={locked || index === c.images.length-1} onClick={() => c.moveImage(index,1)}>Move down</button>
-          <button type="button" className="button button-secondary button-destructive button-file-remove" id={`image-remove-${index}`} disabled={locked} onClick={() => remove(index)}>Remove</button>
+          <button type="button" className="button button-secondary button-with-icon" disabled={locked || index === 0} onClick={() => c.moveImage(index,-1)}><Icon name="arrowUp"/>Move up</button>
+          <button type="button" className="button button-secondary button-with-icon" disabled={locked || index === c.images.length-1} onClick={() => c.moveImage(index,1)}><Icon name="arrowDown"/>Move down</button>
+          <RemoveButton id={`image-remove-${index}`} label="Remove image from PDF" disabled={locked} onClick={() => remove(index)}/>
         </div>} />
-      </li>)}</ol>
+        </li>)}
+      </ol>
     </section>
-    <section className="workflow-section" aria-labelledby="pdf-options-heading"><h2 id="pdf-options-heading">PDF options</h2>
+    <section className="file-settings-section" aria-labelledby="pdf-options-heading"><h3 id="pdf-options-heading">PDF options</h3>
       <label className="field-label" htmlFor="pdf-page-size">Page size</label><select id="pdf-page-size" value={c.pageSize} aria-describedby="image-page-defaults" disabled={locked} onChange={e => c.setPageSize(e.target.value as PageSize)}><option value="a4">A4</option><option value="letter">Letter (8.5 × 11 in)</option><option value="legal">Legal (8.5 × 14 in)</option><option value="image">Image sized</option><option value="custom">Custom</option></select>
       <p className="field-help" id="image-page-defaults">{c.pageSize === 'image' ? '150 DPI with no margins.' : 'Fit images inside 0.5-inch (12.7 mm) margins.'} Aspect ratio and image orientation are preserved.</p>
       {c.pageSize==='custom' && <div className="custom-page-size">
@@ -41,6 +43,16 @@ export default function ImagesToPdf({ conversion: c, selecting }: { conversion: 
       </div>}
       <Disclosure className="supported-inputs field-help"><summary>Image requirements and quality</summary><p>JPEG, PNG, WebP, BMP, TIFF and HEIC still images. HEIC uses the primary image with HEIF transformations; 8-bit SDR HEVC only (no HDR, wide-gamut/ICC, alpha/gain maps or sequences). Transparency is flattened onto white; PDF images use JPEG quality 90. Other animated/multipage inputs are rejected. Combined limit: 100 million pixels.</p></Disclosure>
     </section>
-    <ConversionActions controller={c} file={null} imagesMode />
+  </>;
+  return <div className="converter">
+    <section className="workflow-section" aria-label="Image files">
+      <DropSelection multiple locked={locked || c.engineLoading || c.probing} onDrop={c.chooseImages} onError={message=>featureResults.fail('Images to PDF', message)}>
+        <SelectionCard title="Choose or drop images" icon="images" description="One still image per page, in list order. Up to 100 images." actions={<>
+          <ConversionAction controller={c} label="Create PDF" disabled={!c.images.length || Boolean(c.pageSizeError) || locked || c.engineLoading || c.probing} onStart={c.startImagePdf}/>
+          <button className={`button ${c.images.length?'button-secondary':'button-primary'}`} type="button" ref={addButton} disabled={locked || c.engineLoading || c.probing} onClick={()=>void c.chooseImages()}>{c.adding?'Choosing…':c.images.length?'Add images':'Choose images'}</button>
+        </>} footer={c.images.length > 0 && settings} />
+      </DropSelection>
+    </section>
+    <JobStatus controller={c} />
   </div>;
 }

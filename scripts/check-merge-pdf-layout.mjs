@@ -4,7 +4,7 @@ import {createElement as h} from 'react';
 import {renderToStaticMarkup as render} from 'react-dom/server';
 import {mkdir,readFile,writeFile} from 'node:fs/promises';
 import assert from 'node:assert/strict';
-const server=await createServer({server:{middlewareMode:true},appType:'custom'});
+const server=await createServer({server:{middlewareMode:true,hmr:false,ws:false,watch:null},optimizeDeps:{noDiscovery:true,include:[]},appType:'custom'});
 try {
   const {default:MergePdf}=await server.ssrLoadModule('/src/converter/MergePdf.tsx');
   const {default:Shell}=await server.ssrLoadModule('/src/components/AppShell.tsx');
@@ -30,10 +30,11 @@ try {
   for(const [name,extra] of datasets) {
     const c={...base,...extra};
     const html=render(h(Shell,{activePage:'Merge PDF',onNavigate:noop},h(MergePdf,{conversion:c,selecting:false})));
-    assert.equal((html.match(/class="file-summary(?: file-empty)?"/g)??[]).length,c.mergeFiles.length+1,name);
+    assert.equal((html.match(/class="file-summary(?: file-container)?"/g)??[]).length,c.mergeFiles.length+1,name);
     assert.equal((html.match(/aria-current="page"/g)??[]).length,1);
     assert.ok(!html.includes('undefined') && !html.includes('NaN'),name);
-    assert.ok(html.includes('aria-label="PDF file order"'));
+    assert.equal(html.includes('aria-label="PDF file order"'),c.mergeFiles.length>0);
+    assert.equal(html.includes('class="file-summary-footer"'),c.mergeFiles.length>0);
     assert.ok(c.canMerge ? /<button[^>]*class="button button-primary"[^>]*>Merge PDF<\/button>/.test(html) : /<button[^>]*disabled=""[^>]*>Merge PDF<\/button>/.test(html),name);
     if(c.mergeFiles.length) { assert.ok(html.includes('id="pdf-remove-0"')); assert.ok(html.includes('aria-label="File 1:')); }
     if(name==='Worst case') { assert.ok(html.includes(files[2].name)); assert.ok(html.includes('password-protected')); }
