@@ -3,7 +3,7 @@ import {DropSelection,SelectionCard} from './SelectionCard';
 import {customSizeErrors,displayDimension,editDimension,changeUnit,changeDpi,type Unit,type PageSize} from './pageSize';
 import { useRef } from 'react';
 import type { ConversionController } from './useConversion';
-import { ConversionAction, JobStatus } from './ConversionControls';
+import { ConversionAction } from './ConversionControls';
 import { FileCard } from './FileSummary';
 import { identifyFile } from './formats';
 import Icon from '../components/Icon';
@@ -32,7 +32,7 @@ export default function ImagesToPdf({ conversion: c, selecting }: { conversion: 
         </li>)}
       </ol>
     </section>
-    <section className="file-settings-section" aria-labelledby="pdf-options-heading"><h3 id="pdf-options-heading">PDF options</h3>
+    <section className="file-settings-section aligned-form-copy" aria-labelledby="pdf-options-heading"><h3 id="pdf-options-heading" className="dropdown-label">PDF options</h3>
       <label className="field-label" htmlFor="pdf-page-size">Page size</label><select id="pdf-page-size" value={c.pageSize} aria-describedby="image-page-defaults" disabled={locked} onChange={e => c.setPageSize(e.target.value as PageSize)}><option value="a4">A4</option><option value="letter">Letter (8.5 × 11 in)</option><option value="legal">Legal (8.5 × 14 in)</option><option value="image">Image sized</option><option value="custom">Custom</option></select>
       <p className="field-help" id="image-page-defaults">{c.pageSize === 'image' ? '150 DPI with no margins.' : 'Fit images inside 0.5-inch (12.7 mm) margins.'} Aspect ratio and image orientation are preserved.</p>
       {c.pageSize==='custom' && <div className="custom-page-size">
@@ -48,11 +48,10 @@ export default function ImagesToPdf({ conversion: c, selecting }: { conversion: 
     <section className="workflow-section" aria-label="Image files">
       <DropSelection multiple locked={locked || c.engineLoading || c.probing} onDrop={c.chooseImages} onError={message=>featureResults.fail('Images to PDF', message)}>
         <SelectionCard title="Choose or drop images" icon="images" description="One still image per page, in list order. Up to 100 images." actions={<>
-          <ConversionAction controller={c} label="Create PDF" disabled={!c.images.length || Boolean(c.pageSizeError) || locked || c.engineLoading || c.probing} onStart={c.startImagePdf}/>
+          {c.images.length>0 && <ConversionAction controller={c} task="Images to PDF" label="Create PDF" disabled={Boolean(c.pageSizeError) || locked || c.engineLoading || c.probing} onStart={c.startImagePdf}/>}
           <button className={`button ${c.images.length?'button-secondary':'button-primary'}`} type="button" ref={addButton} disabled={locked || c.engineLoading || c.probing} onClick={()=>void c.chooseImages()}>{c.adding?'Choosing…':c.images.length?'Add images':'Choose images'}</button>
         </>} footer={c.images.length > 0 && settings} />
       </DropSelection>
     </section>
-    <JobStatus controller={c} />
   </div>;
 }

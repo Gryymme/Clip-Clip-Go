@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {FeatureResults} from '../src/queue/featureResults.ts';
+import {canRepeat, FeatureResults} from '../src/queue/featureResults.ts';
 import {Scheduler} from '../src/queue/scheduler.ts';
 
 const tick = () => new Promise(resolve => setImmediate(resolve));
@@ -41,4 +41,27 @@ test('latest per-feature result follows terminal outcomes and survives cancellat
   await tick();
   assert.equal(results.getSnapshot()['Images to PDF'].id, final);
   assert.equal(results.getSnapshot()['Images to PDF'].status, 'completed');
+});
+
+test('repeat matches successful submitted settings and file order, even after a late completion',async()=>{
+ const queue=new Scheduler(), results=new FeatureResults();
+ queue.onTerminal(entry=>results.accept(entry));
+ const inputs={paths:['one.jpg','two.jpg'],size:'a4'};
+ const submittedKey=JSON.stringify(inputs);
+ let complete;
+ queue.submit({...metadata,operationKey:submittedKey},{run:()=>new Promise(resolve=>{complete=resolve;})});
+ assert.equal(canRepeat(results.getSnapshot()['Images to PDF'],submittedKey),false);
+ inputs.paths.reverse();
+ const reorderedKey=JSON.stringify(inputs);
+ complete();
+ await tick();
+ const result=results.getSnapshot()['Images to PDF'];
+ assert.equal(canRepeat(result,reorderedKey),false);
+ assert.equal(canRepeat(result,JSON.stringify({paths:['one.jpg','two.jpg'],size:'letter'})),false);
+ assert.equal(canRepeat(result,submittedKey),true);
+ for(const status of ['failed','cancelled'])assert.equal(canRepeat({...result,status},submittedKey),false);
+ queue.clearFinished();
+ assert.equal(canRepeat(results.getSnapshot()['Images to PDF'],submittedKey),true);
+ results.fail('Images to PDF','Choose another file.');
+ assert.equal(canRepeat(results.getSnapshot()['Images to PDF'],submittedKey),false);
 });

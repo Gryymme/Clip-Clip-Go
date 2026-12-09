@@ -197,6 +197,32 @@ fn crc(bytes: &[u8]) -> u32 {
     }
     !c
 }
+
+#[test]
+fn ico_contains_a_decodable_image_with_transparency_and_fits_icon_dimensions() {
+    let dir = dir();
+    let input = dir.path().join("transparent.png");
+    fixture(&input);
+    let output = run(&input, &dir.path().join("icon.wrong"), OutputFormat::Ico);
+    assert_eq!(output.extension().unwrap(), "ico");
+    let bytes = fs::read(&output).unwrap();
+    assert_eq!(&bytes[..6], &[0, 0, 1, 0, 1, 0]);
+    let decoded = image::load_from_memory_with_format(&bytes, ImageFormat::Ico).unwrap().into_rgba8();
+    assert_eq!(decoded, pixels());
+    let original = bytes;
+    let control = Control::default();
+    assert!(convert_to(decode(&input, &control).unwrap(), &input, &output, OutputFormat::Ico, &control, |_| {}).is_err());
+    assert_eq!(fs::read(output).unwrap(), original);
+
+    let large = dir.path().join("large.png");
+    image::RgbaImage::from_fn(512, 128, |x,_| image::Rgba([40, 80, 120, if x < 256 {0} else {128}]))
+        .save(&large).unwrap();
+    let output = run(&large, &dir.path().join("scaled.ico"), OutputFormat::Ico);
+    let decoded = image::open(output).unwrap().into_rgba8();
+    assert_eq!(decoded.dimensions(), (256, 64));
+    assert_eq!(decoded.get_pixel(0, 0)[3], 0);
+    assert_eq!(decoded.get_pixel(255, 63)[3], 128);
+}
 fn chunk(kind: &[u8; 4], data: &[u8]) -> Vec<u8> {
     let mut bytes = (data.len() as u32).to_be_bytes().to_vec();
     bytes.extend(kind);
@@ -258,7 +284,7 @@ fn alpha_survives_png_webp_bmp_tiff_and_jpeg_is_composited_on_white() {
             "{format:?}"
         );
     }
-    let flattened = white_rgb(pixels(), &Control::default()).unwrap();
+    let flattened = white_rgb(&pixels(), &Control::default()).unwrap();
     assert_eq!(flattened.get_pixel(0, 0).0, [255, 255, 255]);
     assert_eq!(flattened.get_pixel(1, 0).0, [127, 255, 127]);
     // A uniform transparent image avoids JPEG chroma/edge artifacts in this assertion.

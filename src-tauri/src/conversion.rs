@@ -11,6 +11,7 @@ use std::{
         Arc, Mutex,
     },
 };
+use tauri::Manager;
 use tauri_plugin_dialog::DialogExt;
 
 #[derive(Clone, Debug, Serialize, PartialEq)]
@@ -37,6 +38,7 @@ pub struct Job {
     pub phase: JobPhase,
     pub input_path: String,
     pub destination: Option<String>,
+    pub publication_id: Option<u64>,
     pub format: OutputFormat,
     pub duration: Option<f64>,
     pub seconds: f64,
@@ -53,8 +55,9 @@ struct Inner {
     job: Option<Job>,
     selected: HashSet<PathBuf>,
     destinations: HashSet<PathBuf>,
+    destination_folders: HashSet<PathBuf>,
     outputs: HashSet<PathBuf>,
-    receipts: std::collections::HashMap<PathBuf, Vec<crate::history::PublishedFile>>,
+    receipts: std::collections::HashMap<PathBuf, (u64, Vec<crate::history::PublishedFile>)>,
     inspections: Vec<Arc<Control>>,
 }
 #[derive(Default)]
@@ -87,15 +90,41 @@ impl Drop for Operation {
     }
 }
 impl Core {
-    pub fn record_output(&self, path: &Path) {
+    fn remember_destination_folder(&self, destination: &Path) {
+        if let Some(folder) = destination.parent().and_then(|path| path.canonicalize().ok()) {
+            self.inner.lock().unwrap().destination_folders.insert(folder);
+        }
+    }
+    pub(crate) fn approved_destination_folder(&self, destination: &Path) -> Option<PathBuf> {
+        if !destination.is_absolute() || destination.file_name().is_none() { return None; }
+        let folder = destination.parent()?.canonicalize().ok()?;
+        if !folder.is_dir() { return None; }
+        self.inner.lock().unwrap().destination_folders.contains(&folder).then_some(folder)
+    }
+    pub fn record_output(&self, path: &Path) -> Option<u64> {
         let receipts=crate::history::publication_files(path);
         let mut inner=self.inner.lock().unwrap();
-        if inner.receipts.len()>=500 {if let Some(key)=inner.receipts.keys().next().cloned(){inner.receipts.remove(&key);}}
-        inner.receipts.insert(path.to_owned(),receipts);
         inner.outputs.insert(path.to_owned());
+        inner.receipts.remove(path);
+        if receipts.is_empty() { return None; }
+        if inner.receipts.len() >= 500 {
+            if let Some(key) = inner.receipts.iter().min_by_key(|(_, (id, _))| id).map(|(path, _)| path.clone()) {
+                inner.receipts.remove(&key);
+            }
+        }
+        let id = self.sequence.fetch_add(1, Ordering::SeqCst) + 1;
+        inner.receipts.insert(path.to_owned(), (id, receipts));
+        Some(id)
     }
-    pub fn published_files(&self,path:&Path)->Vec<crate::history::PublishedFile>{
-        self.inner.lock().unwrap().receipts.get(path).cloned().unwrap_or_default()
+    pub fn publication(&self, path: &Path) -> Option<(u64, Vec<crate::history::PublishedFile>)> {
+        self.inner.lock().unwrap().receipts.get(path).cloned()
+    }
+    pub fn forget_publication(&self, path: &Path, id: u64) {
+        let mut inner = self.inner.lock().unwrap();
+        if inner.receipts.get(path).is_some_and(|(current, _)| *current == id) {
+            inner.receipts.remove(path);
+            inner.outputs.remove(path);
+        }
     }
     pub fn selected_input(&self,path:&Path)->bool {
         let key=std::fs::canonicalize(path).unwrap_or_else(|_|path.to_owned()).to_string_lossy().to_lowercase();
@@ -657,6 +686,7 @@ pub fn start_conversion(
         phase: JobPhase::Validating,
         input_path,
         destination: None,
+        publication_id: None,
         format,
         duration: None,
         seconds: 0.0,
@@ -892,9 +922,7 @@ pub fn start_conversion(
             )
         })();
         // A terminal snapshot must imply that the native operation slot is free.
-        if let Ok(path) = &result {
-            core.record_output(path);
-        }
+        let publication_id = result.as_ref().ok().and_then(|path| core.record_output(path));
         operation.control.cleanup();
         drop(operation);
         core.update(id, |j| match result {
@@ -906,6 +934,7 @@ pub fn start_conversion(
                     Some(100.0)
                 };
                 j.destination = Some(path.to_string_lossy().into_owned());
+                j.publication_id = publication_id;
                 j.message = "Conversion completed and output validated.".into();
             }
             Err(message) => {
@@ -956,6 +985,7 @@ pub fn start_images_pdf(
         phase: JobPhase::Validating,
         input_path: format!("{} images (visible list order)", inputs.len()),
         destination: None,
+        publication_id: None,
         format: OutputFormat::Pdf,
         duration: None,
         seconds: 0.0,
@@ -993,15 +1023,14 @@ pub fn start_images_pdf(
                 },
             )
         })();
-        if let Ok(path) = &result {
-            core.record_output(path);
-        }
+        let publication_id = result.as_ref().ok().and_then(|path| core.record_output(path));
         operation.control.cleanup();
         drop(operation);
         core.update(id, |j| match result {
             Ok(path) => {
                 j.phase = JobPhase::Succeeded;
                 j.destination = Some(path.to_string_lossy().into_owned());
+                j.publication_id = publication_id;
                 j.percent = Some(100.0);
                 j.message = "PDF completed and page count validated.".into();
             }
@@ -1047,6 +1076,7 @@ pub fn start_merge_pdf(
         phase: JobPhase::Validating,
         input_path: format!("{} PDFs (visible list order)", inputs.len()),
         destination: None,
+        publication_id: None,
         format: OutputFormat::Pdf,
         duration: None,
         seconds: 0.0,
@@ -1103,15 +1133,14 @@ pub fn start_merge_pdf(
                 },
             )
         })();
-        if let Ok(path) = &result {
-            core.record_output(path);
-        }
+        let publication_id = result.as_ref().ok().and_then(|path| core.record_output(path));
         operation.control.cleanup();
         drop(operation);
         core.update(id, |j| match result {
             Ok(path) => {
                 j.phase = JobPhase::Succeeded;
                 j.destination = Some(path.to_string_lossy().into_owned());
+                j.publication_id = publication_id;
                 j.percent = Some(100.0);
                 j.message = "PDF completed and page count validated.".into();
             }
@@ -1205,7 +1234,9 @@ pub(crate) fn save_destination(
     let path = chosen
         .into_path()
         .map_err(|_| "Could not access that destination.")?;
-    save_path(path, extension, folder_output).map(Some)
+    let path = save_path(path, extension, folder_output)?;
+    window.state::<Runtime>().core.remember_destination_folder(&path);
+    Ok(Some(path))
 }
 
 fn save_path(mut path: PathBuf, extension: &str, folder_output: bool) -> Result<PathBuf> {

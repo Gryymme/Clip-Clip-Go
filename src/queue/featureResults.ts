@@ -1,5 +1,9 @@
 import {safeError, type Entry, type TaskType} from './scheduler.ts';
 
+export function canRepeat(entry: Entry | undefined, operationKey: string | undefined) {
+  return entry?.status === 'completed' && operationKey !== undefined && entry.operationKey === operationKey;
+}
+
 export class FeatureResults {
   private entries: Partial<Record<TaskType, Entry>> = {};
   private listeners = new Set<() => void>();
@@ -15,6 +19,11 @@ export class FeatureResults {
     if (entry.status !== 'completed' && entry.status !== 'failed') return;
     this.entries = {...this.entries, [entry.type]:entry};
     this.listeners.forEach(listener => listener());
+  }
+
+  markOutputDeleted(publicationId:number) {
+    const entry = Object.values(this.entries).find(entry => entry?.publicationId === publicationId);
+    if (entry) this.accept({...entry, outputDeleted:true});
   }
 
   fail(type: TaskType, cause: unknown, input?: {title: string; source: string}) {

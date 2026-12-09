@@ -1309,7 +1309,7 @@ fn throttled_two_sources_keep_selected_ids_and_emit_live_progress_before_merge()
         .diagnostics
         .iter()
         .any(|d| d.stage == "final validation" && d.exit_code == Some(0)));
-    runtime.finish(1, Ok(Some(out)));
+    runtime.finish(1, Ok(Some(out)), None);
     assert_eq!(
         runtime.inner.lock().unwrap().job.as_ref().unwrap().stage,
         "succeeded"

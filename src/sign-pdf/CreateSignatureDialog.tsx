@@ -97,7 +97,7 @@ export function SignatureUploadActions({sensitivity,pending,adjust,help}:{
   sensitivity:Sensitivity; pending:boolean; adjust:(value:Sensitivity)=>void; help:()=>void;
 }) {
   return <div className="signature-sensitivity">
-    <label htmlFor="signature-background">Background removal</label>
+    <label className="dropdown-label" htmlFor="signature-background">Background removal</label>
     <button type="button" className="sign-tool-button" aria-label="Learn more about background removal" title="Learn more"
       disabled={pending} onClick={event => { event.currentTarget.focus({preventScroll:true}); help(); }}>
       <svg className="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" aria-hidden="true">

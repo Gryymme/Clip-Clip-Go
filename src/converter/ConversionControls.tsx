@@ -3,12 +3,14 @@ import {QueueNotice} from '../queue/Queue';
 import {displayPath, displayPathText} from '../pathDisplay';
 import type { ConversionController } from './useConversion';
 import { displayDuration, isImageFormat, isTextFormat, jobIsBusy } from './conversion';
+import {useFeatureResult} from '../queue/session';
+import {canRepeat} from '../queue/featureResults';
 
 export function EngineSetup({ controller: c, selecting }: { controller: ConversionController; selecting: boolean }) {
   const disabled = selecting || c.busy || c.engineLoading || c.probing;
   if (c.engineLoading) return <div className="process-status"><p className="field-help" role="status">Checking audio/video engines…</p></div>;
   if (!c.engine?.ready) return <div className="process-status" role="alert"><p className="selection-error">{displayPathText(c.engine?.message ?? 'Repair ClipClipGO to restore its audio/video engines.')}</p><button className="button" type="button" disabled={disabled} onClick={() => void c.configure('bundled')}>Check engines again</button></div>;
-  return <Disclosure className="supported-inputs field-help engine-details"><summary>Audio/video engine details</summary><p className="engine-version">{c.engine.ffmpegVersion}</p><p className="engine-version">{c.engine.ffprobeVersion}</p></Disclosure>;
+  return null;
 }
 export function JobStatus({ controller: c }: { controller: ConversionController }) {
   if (!c.job || !jobIsBusy(c.job)) return c.lastEntry?.status === 'waiting' ? <section className="process-status"><QueueNotice entry={c.lastEntry}/></section> : null;
@@ -25,10 +27,12 @@ export function JobStatus({ controller: c }: { controller: ConversionController 
     <button className="button button-secondary button-destructive" type="button" disabled={c.cancelling || job.phase === 'cancelling'} onClick={() => void c.cancel()}>{c.cancelling || job.phase === 'cancelling' ? 'Cancelling…' : 'Cancel conversion'}</button>
   </section>;
 }
-export function ConversionAction({controller:c, label, disabled, onStart}:{
-  controller:ConversionController; label:string; disabled:boolean; onStart:()=>Promise<void>;
+export function ConversionAction({controller:c, task, label, disabled, onStart}:{
+  controller:ConversionController; task:keyof ConversionController['operationKeys']; label:string; disabled:boolean; onStart:()=>Promise<void>;
 }) {
+  const result = useFeatureResult(task);
+  const repeat = !disabled && canRepeat(result, c.operationKeys?.[task]);
   return <button className="button button-primary" type="button" disabled={disabled} onClick={() => void onStart()}>
-    {c.starting ? 'Preparing…' : c.queueBusy ? 'Add to queue' : label}
+    {c.starting ? 'Preparing…' : (c.queueBusy ? 'Add to queue' : label) + (repeat ? ' again' : '')}
   </button>;
 }

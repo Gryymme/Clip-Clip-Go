@@ -6,7 +6,7 @@ export const categoryLabels: Record<FileCategory, string> = {
 const audioOutputs = ['mp3', 'wav', 'flac', 'm4a'] as const;
 const videoOutputs = ['mp4', 'mkv', 'webm', 'gif'] as const;
 const videoRoutes = [...videoOutputs, ...audioOutputs] as const;
-export const imageOutputs = ['jpg', 'png', 'webp', 'bmp', 'tiff'] as const;
+export const imageOutputs = ['jpg', 'png', 'webp', 'bmp', 'tiff', 'ico'] as const;
 // Implemented routes. Native providers independently validate file contents.
 const inputRules = {
   mp4: { category: 'video', outputs: videoRoutes },

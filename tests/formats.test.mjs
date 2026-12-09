@@ -49,12 +49,12 @@ test('extension aliases normalize without changing the input filename', () => {
 });
 
 const expectedRoutes = {
-  jpg: ['jpg', 'png', 'webp', 'bmp', 'tiff'],
-  png: ['jpg', 'png', 'webp', 'bmp', 'tiff'],
-  webp: ['jpg', 'png', 'webp', 'bmp', 'tiff'],
-  bmp: ['jpg', 'png', 'webp', 'bmp', 'tiff'],
-  tiff: ['jpg', 'png', 'webp', 'bmp', 'tiff'],
-  heic: ['jpg', 'png', 'webp', 'bmp', 'tiff'],
+  jpg: ['jpg', 'png', 'webp', 'bmp', 'tiff', 'ico'],
+  png: ['jpg', 'png', 'webp', 'bmp', 'tiff', 'ico'],
+  webp: ['jpg', 'png', 'webp', 'bmp', 'tiff', 'ico'],
+  bmp: ['jpg', 'png', 'webp', 'bmp', 'tiff', 'ico'],
+  tiff: ['jpg', 'png', 'webp', 'bmp', 'tiff', 'ico'],
+  heic: ['jpg', 'png', 'webp', 'bmp', 'tiff', 'ico'],
   txt: ['md', 'html', 'pdf'],
   pdf: ['txt', 'md', 'html', 'png', 'jpg'],
 };
@@ -62,7 +62,7 @@ const expectedRoutes = {
 for (const [input, expected] of Object.entries(expectedRoutes)) {
   test(`${input.toUpperCase()} offers exactly its implemented routes`, () => {
     assert.deepEqual(outputFormats(input), expected);
-    for (const output of [...inputExtensions, 'csv', 'ocr', 'exe', '']) {
+    for (const output of [...inputExtensions, 'ico', 'csv', 'ocr', 'exe', '']) {
       assert.equal(isCompatible(input, output), expected.includes(output), `${input} -> ${output}`);
     }
   });

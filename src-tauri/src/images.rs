@@ -59,6 +59,7 @@ fn format_from_image(format: ImageFormat) -> Result<OutputFormat> {
         ImageFormat::WebP => Ok(OutputFormat::Webp),
         ImageFormat::Bmp => Ok(OutputFormat::Bmp),
         ImageFormat::Tiff => Ok(OutputFormat::Tiff),
+        ImageFormat::Ico => Ok(OutputFormat::Ico),
         _ => Err("This file is not a supported JPEG, PNG, WebP, BMP, TIFF or HEIC image.".into()),
     }
 }
@@ -312,7 +313,7 @@ pub fn decode(path: &Path, control: &Control) -> Result<Decoded> {
     Ok(Decoded { pixels, info })
 }
 
-fn white_rgb(pixels: image::RgbaImage, control: &Control) -> Result<image::RgbImage> {
+fn white_rgb(pixels: &image::RgbaImage, control: &Control) -> Result<image::RgbImage> {
     let mut rgb = image::RgbImage::new(pixels.width(), pixels.height());
     for (row, (source, destination)) in pixels.rows().zip(rgb.rows_mut()).enumerate() {
         if row % 64 == 0 {
@@ -331,7 +332,7 @@ fn white_rgb(pixels: image::RgbaImage, control: &Control) -> Result<image::RgbIm
 
 // The stage callback is real feedback and a deterministic cancellation boundary in tests.
 pub fn convert_to(
-    decoded: Decoded,
+    mut decoded: Decoded,
     input: &Path,
     chosen: &Path,
     format: OutputFormat,
@@ -341,7 +342,16 @@ pub fn convert_to(
     if !format.image() {
         return Err("Image inputs offer image outputs only.".into());
     }
-    let expected = (decoded.info.width, decoded.info.height);
+    if format == OutputFormat::Ico && decoded.pixels.width().max(decoded.pixels.height()) > 256 {
+        let (width, height) = decoded.pixels.dimensions();
+        let edge = width.max(height);
+        decoded.pixels = image::imageops::resize(
+            &decoded.pixels, (width * 256 / edge).max(1), (height * 256 / edge).max(1),
+            image::imageops::FilterType::Triangle,
+        );
+        control.check()?;
+    }
+    let expected = decoded.pixels.dimensions();
     let mut staged = stage_output(input, chosen, format, control)?;
     stage("encoding");
     control.check()?;
@@ -355,7 +365,7 @@ pub fn convert_to(
         let (width, height) = expected;
         let result = match format {
             OutputFormat::Jpg => {
-                let rgb = white_rgb(decoded.pixels, control)?;
+                let rgb = white_rgb(&decoded.pixels, control)?;
                 image::codecs::jpeg::JpegEncoder::new_with_quality(&mut writer, 90).encode(
                     &rgb,
                     width,
@@ -393,6 +403,9 @@ pub fn convert_to(
                 height,
                 image::ExtendedColorType::Rgba8,
             ),
+            OutputFormat::Ico => image::codecs::ico::IcoEncoder::new(&mut writer).write_image(
+                &decoded.pixels, width, height, image::ExtendedColorType::Rgba8,
+            ),
             _ => unreachable!(),
         };
         control.check()?;
@@ -406,6 +419,9 @@ pub fn convert_to(
     control.check()?;
     let output = decode(&staged.path, control)?;
     validate_output(&output.info, format, expected)?;
+    if format == OutputFormat::Ico && output.pixels != decoded.pixels {
+        return Err("The ICO did not preserve the encoded pixels. No destination file was published.".into());
+    }
     drop(output);
     stage("publishing");
     control.check()?;

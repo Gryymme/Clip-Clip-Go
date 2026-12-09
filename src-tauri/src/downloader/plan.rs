@@ -66,6 +66,8 @@ pub struct Plan {
     pub video_source: Option<String>,
     pub audio_source: Option<String>,
     pub audio_track: Option<super::audio::Track>,
+    #[serde(skip)]
+    pub unverified_language: bool,
     pub video_encoder: Option<String>,
     pub audio_encoder: Option<String>,
     pub copy_video: bool,
@@ -404,6 +406,7 @@ pub fn build(media: &Media, s: &Settings, engines: &Engines) -> Result<Plan> {
         video_source: video.map(|f| f.id.clone()),
         audio_source: audio.map(|f| f.id.clone()),
         audio_track,
+        unverified_language: false,
         video_encoder,
         audio_encoder,
         copy_video,
@@ -579,7 +582,12 @@ pub fn ffmpeg_args(
         args.push("-an".into());
     }
     args.extend(["-sn", "-dn", "-map_metadata", "-1", "-map_chapters", "-1"].map(String::from));
-    if let Some(language)=p.audio_track.as_ref().and_then(|t|t.language.as_deref()).and_then(super::audio::language_tag) {
+    let language = if p.unverified_language {
+        Some("und")
+    } else {
+        p.audio_track.as_ref().and_then(|t|t.language.as_deref()).and_then(super::audio::language_tag)
+    };
+    if let Some(language) = language {
         args.extend(["-metadata:s:a:0".into(),format!("language={language}")]);
     }
     if matches!(s.format.as_str(), "mp4" | "m4a") {

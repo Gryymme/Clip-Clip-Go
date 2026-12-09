@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-queue-destination-folder"
+description = "Enables the queue_destination_folder command without any pre-configured scope."
+commands.allow = ["queue_destination_folder"]
+
+[[permission]]
+identifier = "deny-queue-destination-folder"
+description = "Denies the queue_destination_folder command without any pre-configured scope."
+commands.deny = ["queue_destination_folder"]

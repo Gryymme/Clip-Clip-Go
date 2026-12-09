@@ -128,6 +128,19 @@ pub fn open_queue_output(
 pub(crate) fn open_saved_path(output: &std::path::Path, folder: bool) -> Result<(), String> {
     open_target(output, folder)
 }
+#[tauri::command]
+pub async fn queue_destination_folder(
+    state: tauri::State<'_, crate::conversion::Runtime>, path: String, open: bool,
+) -> Result<bool, String> {
+    let core = state.core.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let Some(folder) = core.approved_destination_folder(std::path::Path::new(&path)) else {
+            return Ok(false);
+        };
+        if open { open_target(&folder, false)?; }
+        Ok(true)
+    }).await.map_err(|_| "Could not access the destination folder.".to_string())?
+}
 fn open_target(output: &std::path::Path, folder: bool) -> Result<(), String> {
     use std::{
         os::windows::ffi::OsStrExt,

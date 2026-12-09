@@ -3,7 +3,7 @@ import {displayPathText} from '../pathDisplay';
 import {useRef} from 'react';
 import {DropSelection,SelectionCard} from './SelectionCard';
 import {FileCard,readableSize} from './FileSummary';
-import {ConversionAction, JobStatus} from './ConversionControls';
+import {ConversionAction} from './ConversionControls';
 import type {ConversionController} from './useConversion';
 import Icon from '../components/Icon';
 import RemoveButton from '../components/RemoveButton';
@@ -28,25 +28,22 @@ export default function MergePdf({conversion:c,selecting}:{conversion:Conversion
           {file.issue && <p className="selection-error" role="alert" dir="auto">{file.name}: {displayPathText(file.issue)} Remove this file or choose a supported copy.</p>}
         </li>)}
       </ol>
-      {(c.mergeFiles.length>1 || c.mergeLimitError) && <div className="file-settings-section">
-        {c.mergeFiles.length>1 && <p className="field-help numeric-value" role="status">{c.mergePages.toLocaleString()} pages total</p>}
-        {c.mergeLimitError && <p className="selection-error" role="alert">{c.mergeLimitError}</p>}
-      </div>}
+      {c.mergeFiles.length>1 && <p className="field-help numeric-value" role="status">{c.mergePages.toLocaleString()} pages total</p>}
+      {c.mergeLimitError && <p className="selection-error" role="alert">{c.mergeLimitError}</p>}
+      <section className="file-settings-section" aria-labelledby="merge-options-heading">
+        <h3 id="merge-options-heading">Page preservation</h3>
+        <p className="field-help">Original page sizes, orientation and content are retained without rasterization.</p>
+        <Disclosure className="supported-inputs field-help"><summary>PDF requirements and limitations</summary><p>Encrypted, password-protected, unreadable and unsupported PDFs cannot be merged. Page annotations and direct web links may carry over. Internal page-link destinations are not retained. Named links, forms, bookmarks, attachments, layers, accessibility tags and digital signatures are not guaranteed. Check important documents after merging. PDF actions are never executed and remote resources are never fetched during processing.</p></Disclosure>
+      </section>
   </section>;
   return <div className="converter">
     <section className="workflow-section" aria-label="PDF files">
       <DropSelection multiple locked={locked} onDrop={c.chooseMergeFiles} onError={message=>featureResults.fail('Merge PDF', message)}>
         <SelectionCard title="Choose or drop PDFs" description="Choose 2–100 PDFs, up to 500 pages and 128 MiB combined. Files merge in list order." actions={<>
-          <ConversionAction controller={c} label="Merge PDF" disabled={!c.canMerge} onStart={c.startMerge}/>
+          {c.mergeFiles.length>0 && <ConversionAction controller={c} task="Merge PDF" label="Merge PDF" disabled={!c.canMerge} onStart={c.startMerge}/>}
           <button ref={addButton} type="button" className={`button ${c.mergeFiles.length?'button-secondary':'button-primary'}`} disabled={locked} onClick={()=>void c.chooseMergeFiles()}>{c.adding?'Checking PDFs…':c.mergeFiles.length?'Add PDFs':'Choose PDFs'}</button>
         </>} footer={c.mergeFiles.length > 0 && settings} />
       </DropSelection>
     </section>
-    <section className="workflow-section" aria-labelledby="merge-options-heading">
-      <h2 id="merge-options-heading">Page preservation</h2>
-      <p className="field-help">Original page sizes, orientation and content are retained without rasterization.</p>
-      <Disclosure className="supported-inputs field-help"><summary>PDF requirements and limitations</summary><p>Encrypted, password-protected, unreadable and unsupported PDFs cannot be merged. Page annotations and direct web links may carry over. Internal page-link destinations are not retained. Named links, forms, bookmarks, attachments, layers, accessibility tags and digital signatures are not guaranteed. Check important documents after merging. PDF actions are never executed and remote resources are never fetched during processing.</p></Disclosure>
-    </section>
-    <JobStatus controller={c} />
   </div>;
 }

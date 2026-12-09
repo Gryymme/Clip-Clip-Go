@@ -52,7 +52,7 @@ try{
    assert.ok(!html.includes('id="audio-bitrate"'));
    assert.ok(!html.includes('id="output-fps"'));
   }
-  if(name==='inspecting')assert.ok(html.indexOf('<progress')<html.indexOf('download-job-actions'));
+  if(name==='inspecting')assert.ok(!html.includes('<progress')&&!html.includes('download-job-actions'));
   if(name==='Source 1 estimated')assert.ok(html.includes('About 35%')&&html.includes('Source 1 of 2'));
   if(name==='Source 2 unknown total'){
    assert.ok(/<progress(?![^>]*value=)[^>]*>/.test(html));

@@ -7,7 +7,7 @@ import { selectionError, unsupportedFileError } from './selection';
 import type { SelectionAction, SelectionState } from './selection';
 import type { ConversionController } from './useConversion';
 import { isMediaFile, isImageFile, imageOutputHelp } from './conversion';
-import { ConversionAction, EngineSetup, JobStatus } from './ConversionControls';
+import { ConversionAction, EngineSetup } from './ConversionControls';
 import RemoveButton from '../components/RemoveButton';
 import {featureResults} from '../queue/session';
 import FileSummary from './FileSummary';
@@ -42,14 +42,14 @@ export default function Converter({ state, dispatch, busy, conversion: c }: {
   }
   function removeFile() { dispatch({ type: 'remove' }); requestAnimationFrame(() => selectButton.current?.focus()); }
   const chooseButton = <button className={`button ${file ? 'button-secondary' : 'button-primary'}`} type="button" ref={selectButton} disabled={locked || inspecting || selecting} onClick={() => void selectFile()}>{selecting ? 'Choosing…' : file ? 'Replace' : 'Choose file'}</button>;
-  const convertButton = <ConversionAction controller={c} label="Convert file" disabled={!c.canConvert} onStart={c.start}/>;
-  const settings = file && <section className="workflow-section output-section" aria-labelledby="output-heading">
-      <h3 id="output-heading">Output</h3>
+  const convertButton = <ConversionAction controller={c} task="Converter" label="Convert file" disabled={!c.canConvert} onStart={c.start}/>;
+  const settings = file && <section className="workflow-section output-section aligned-form-copy" aria-labelledby="output-heading">
+      <h3 id="output-heading" className="dropdown-label">Output</h3>
       <label className="sr-only" htmlFor="output-format">Output format</label>
       <select id="output-format" value={state.output} disabled={selecting || locked || ((mediaInput || imageInput) && inspecting) || (mediaInput && !c.engine?.ready)} aria-describedby={(state.output&&outputHelp(file.format,state.output)?"output-help ":"")+"output-availability"} onChange={e => dispatch({ type: 'output', format: e.target.value })}>
         {file && outputGroups(file.format).map(group => <optgroup key={group.label} label={group.label}>{group.formats.filter(format=>format!=='gif' || Boolean(c.media?.video && c.formats.find(item=>item.format==='gif')?.available)).map(format => {
           const available = pdfInput && c.pdf && !c.pdf.hasText ? format === 'png' || format === 'jpg' : !mediaInput || c.formats.find(item => item.format === format)?.available;
-          return <option key={format} value={format} disabled={!available}>{format.toUpperCase()}{!available ? ' — unavailable' : ''}</option>;
+          return <option key={format} value={format} disabled={!available}>{format === 'ico' ? 'ICO (.ico)' : format.toUpperCase()}{!available ? ' — unavailable' : ''}</option>;
         })}</optgroup>)}
       </select>
       {file&&state.output&&outputHelp(file.format,state.output)&&<p className="field-help" id="output-help">{outputHelp(file.format,state.output)}</p>}
@@ -69,17 +69,16 @@ export default function Converter({ state, dispatch, busy, conversion: c }: {
       {(textInput || imageInput) && <Disclosure className="supported-inputs field-help"><summary>Conversion details</summary>{imageInput
         ? <p>Single still images only. EXIF orientation is applied. Other metadata and ICC profiles are not copied; output uses 8-bit channels without an ICC color transform. Cancellation waits for the current processing step.</p>
         : <p>UTF-8 text is parsed locally. Raw Markdown HTML is literal; HTML scripts/styles are ignored and active objects rejected. Local images must stay inside the source folder. Missing or remote images produce an error. PDF reflows basic structure; CSS and exact layout are not retained. PDF generation supports precomposed Latin, Greek and Cyrillic where the font has glyphs; complex scripts and missing glyphs fail explicitly.</p>}</Disclosure>}
-      <Disclosure className="supported-inputs field-help"><summary>Supported formats</summary><dl>{inputGroups.map(group => <div key={group.label}><dt>{group.label}</dt><dd>{group.extensions.map(e => e.toUpperCase()).join(', ')}</dd></div>)}</dl><p>Microsoft Office and OpenDocument files are unsupported.</p></Disclosure>
+      <Disclosure className="supported-inputs supported-formats field-help"><summary>Supported formats</summary><dl>{inputGroups.map(group => <div key={group.label}><dt>{group.label}</dt><dd>{group.extensions.map(e => e.toUpperCase()).join(', ')}</dd></div>)}<div><dt>Image output</dt><dd>ICO (.ico)</dd></div></dl><p>Microsoft Office and OpenDocument files are unsupported.</p></Disclosure>
     </section>;
   return <div className="converter">
     <section className="workflow-section" aria-label="Converter file">
       <DropSelection multiple={false} locked={locked || inspecting || selecting} onDrop={selectFile} onError={message=>{if(locked||selecting||busy.current||inspecting)return;dispatch({type:'start'});reject(message);}}>
       {file ? <FileSummary file={file} conversion={c} footer={settings} actions={<>{convertButton}{chooseButton}<RemoveButton label="Remove selected file" disabled={locked || inspecting || selecting} onClick={removeFile}/></>} />
-        : <SelectionCard title="Choose or drop a file" description="Convert a video, audio file, image, or document." actions={<>{convertButton}{chooseButton}</>} />}
+        : <SelectionCard title="Choose or drop a file" description="Convert a video, audio file, image, or document." actions={chooseButton} />}
       </DropSelection>
       <p className="sr-only" role="status">{selecting ? 'Waiting for the native file dialog.' : state.notice}</p>
     </section>
     {mediaInput && <EngineSetup controller={c} selecting={selecting} />}
-    <JobStatus controller={c} />
   </div>;
 }

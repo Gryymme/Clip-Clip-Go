@@ -1,5 +1,4 @@
 import Disclosure from '../components/Disclosure';
-import {QueueNotice} from '../queue/Queue';
 import {captureLoadedThumbnail} from './thumbnailSnapshot';
 import {displayPath, displayPathText} from '../pathDisplay';
 import {useState,type ReactNode} from 'react';
@@ -11,6 +10,8 @@ import type {DownloaderController} from './useDownloader';
 import type {CompanionController} from '../companion/useCompanion';
 import {receivedBrowserSource} from '../companion/types';
 import BrowserSource from '../companion/BrowserSource';
+import {useFeatureResult} from '../queue/session';
+import {canRepeat} from '../queue/featureResults';
 
 function Select({id,label,value,onChange,children,disabled=false,help}:{id:string;label:string;value:string|number;onChange:(v:string)=>void;children:ReactNode;disabled?:boolean;help?:string}){
  return <div className="download-field"><label className="field-label" htmlFor={id}>{label}</label><select id={id} value={value} onChange={e=>onChange(e.target.value)} disabled={disabled} aria-describedby={help?`${id}-help`:undefined}>{children}</select>{help&&<p className="field-help" id={`${id}-help`}>{help}</p>}</div>;
@@ -18,28 +19,40 @@ function Select({id,label,value,onChange,children,disabled=false,help}:{id:strin
 const number=(v:string)=>v===''?null:Number(v);
 function Thumbnail({url}:{url:string|null}){const [failed,setFailed]=useState(false);return <div className="file-preview">{url&&!failed?<img src={url} onLoad={e=>captureLoadedThumbnail(e.currentTarget)} alt="" referrerPolicy="no-referrer" onError={()=>setFailed(true)}/>:<Icon name="download"/>}</div>;}
 export function DownloadStatus({controller:c}:{controller:DownloaderController}){
- const j=c.job;if(!j||!active(j))return null;
- const busy=active(j), names:Record<string,string>={inspecting:'Fetching Media',downloading:'Downloading',merging:'Merging',converting:'Converting',finalizing:'Finalizing',cancelling:'Cancelling'};
+ const j=c.job;if(!j||!active(j)||j.stage==='inspecting')return null;
+ const names:Record<string,string>={downloading:'Downloading',merging:'Merging',converting:'Converting',finalizing:'Finalizing',cancelling:'Cancelling'};
  const stream=j.stage==='downloading'&&j.stream&&j.streams?'Source '+j.stream+' of '+j.streams:null;
  const amount=j.percent===null?null:(j.progressKind==='estimated'?'About ':'')+Math.floor(j.percent)+'%'+(j.progressKind==='fragments'?' of fragments':'');
  return <section className="conversion-job workflow-section download-job process-status" aria-labelledby="download-status">
-  <h2 id="download-status">{j.stage==='inspecting'?'Fetching media':'Download progress'}</h2>
-  {j.stage!=='inspecting'&&<p className="job-message" data-phase={j.stage} role="status">{displayPathText(j.message)}</p>}
-  {busy&&<><progress max={100} value={j.percent??undefined} aria-label={(stream??names[j.stage]??'Download')+' progress'} aria-valuetext={j.percent===null?'Total unavailable':(j.progressKind==='estimated'?'Estimated ':'')+Math.floor(j.percent)+' percent'}/>
+  <h2 id="download-status">Download progress</h2>
+  <p className="job-message" data-phase={j.stage} role="status">{displayPathText(j.message)}</p>
+  <progress max={100} value={j.percent??undefined} aria-label={(stream??names[j.stage]??'Download')+' progress'} aria-valuetext={j.percent===null?'Total unavailable':(j.progressKind==='estimated'?'Estimated ':'')+Math.floor(j.percent)+' percent'}/>
    <p className="field-help numeric-value download-progress-facts">{[stream,amount,j.bytes!==null?bytes(j.bytes)+(j.total!==null?' / '+(j.progressKind==='estimated'?'about ':'')+bytes(j.total):''):null,j.speed!==null?bytes(j.speed)+'/s':null].filter(Boolean).join(' · ')}</p>
-   <div className="download-job-actions"><button type="button" className="button button-secondary button-destructive" disabled={j.stage==='cancelling'} onClick={()=>void c.cancel()}>{j.stage==='cancelling'?'Cancelling…':'Cancel'}</button></div></>}
+   <div className="download-job-actions"><button type="button" className="button button-secondary button-destructive" disabled={j.stage==='cancelling'} onClick={()=>void c.cancel()}>{j.stage==='cancelling'?'Cancelling…':'Cancel'}</button></div>
   {j.destination&&<p className="download-path" dir="auto">{displayPath(j.destination)}</p>}
   {Boolean(j.diagnostics?.length)&&<Disclosure className="download-diagnostics field-help"><summary>Technical diagnostics</summary><ol>{j.diagnostics!.map((d,i)=><li key={i}><p>{d.stage} · {d.engine} · {d.exitCode===null?'no exit status':'exit '+d.exitCode}{d.selectedIds.length?' · formats '+d.selectedIds.join(', '):''}</p>{d.detail&&<pre>{displayPathText(d.detail)}</pre>}</li>)}</ol></Disclosure>}
  </section>;
 }
+function InspectionStatus({controller:c}:{controller:DownloaderController}){
+ return <div className="inspection-status">
+  <p role="status"><span className="inspection-spinner" aria-hidden="true"/>{c.cancellingInspection?'Cancelling…':'Fetching Media'}</p>
+  <button type="button" className="button button-secondary button-destructive" aria-label="Cancel inspection"
+   disabled={!c.inspectionJob||c.cancellingInspection} onClick={()=>void c.cancelInspection()}>Cancel</button>
+ </div>;
+}
 export default function Downloader({controller:c,companion,onBrowserSetup}:{controller:DownloaderController;companion?:CompanionController;onBrowserSetup?:()=>void}){
+ const result=useFeatureResult('Downloader');
  const source=c.inspection?.source, media=c.inspection?.media;
  const linkMedia=source?.kind==='link'?media:undefined;
  const candidate=companion?.status.candidate;
- const received=receivedBrowserSource(candidate,c.browserSource);
+ const fetchingCandidateId=c.fetchingSource?.kind==='browser'?c.fetchingSource.candidateId:undefined;
+ const browserFetching=fetchingCandidateId!==undefined;
+ const browserCandidate=receivedBrowserSource(candidate,c.browserSource);
+ const received=browserFetching&&browserCandidate?.id!==fetchingCandidateId?null:browserCandidate;
  const browserMedia=source?.kind==='browser'&&source.candidateId===received?.id?media:undefined;
  const disabled=c.busy||c.otherBusy;
- const downloadButton=<button type="button" className="button button-primary" disabled={disabled||!c.plan||Boolean(c.planError)} onClick={()=>void c.start()}>{c.pending?'Preparing…':c.queueBusy?'Add to queue':`Download ${c.settings.format.toUpperCase()}`}</button>;
+ const repeat=canRepeat(result,c.operationKey);
+ const downloadButton=<button type="button" className="button button-primary" disabled={disabled||!c.plan||Boolean(c.planError)} onClick={()=>void c.start()}>{c.pending?'Preparing…':(c.queueBusy?'Add to queue':`Download ${c.settings.format.toUpperCase()}`)+(repeat?' again':'')}</button>;
  const facts=(m:DownloadMedia)=><p className="file-facts"><span>{m.source}</span>{m.duration!=null&&<span>{displayDuration(m.duration)}</span>}</p>;
  return <div className="downloader">
   <section className="workflow-section download-link-card" aria-label="Media Link">
@@ -47,7 +60,7 @@ export default function Downloader({controller:c,companion,onBrowserSetup}:{cont
     description={linkMedia?undefined:'Inspect a media page or direct link.'}
     preview={linkMedia&&<Thumbnail key={c.inspection!.id} url={linkMedia.thumbnail}/>}
     actions={linkMedia?downloadButton:<button form="download-link-form" className="button button-primary" disabled={disabled||!c.url.trim()||!c.capabilities} type="submit">Inspect link</button>}
-    footer={linkMedia&&<DownloadOptions key={c.inspection!.id} c={c} media={linkMedia}/>}>
+    footer={c.fetchingSource?.kind==='link'?<InspectionStatus controller={c}/>:linkMedia&&<DownloadOptions key={c.inspection!.id} c={c} media={linkMedia}/>}>
     {linkMedia&&facts(linkMedia)}
     <form id="download-link-form" onSubmit={e=>{e.preventDefault();if(!linkMedia)void c.inspect();}}>
      <label className="sr-only" htmlFor="media-url">HTTP or HTTPS media URL</label>
@@ -56,11 +69,11 @@ export default function Downloader({controller:c,companion,onBrowserSetup}:{cont
    </SelectionCard>
    {!c.capabilities&&!c.error&&<p role="status" className="field-help">Checking bundled engines…</p>}
   </section>
-  {(onBrowserSetup||received)&&<section className="workflow-section browser-entry" aria-label="Browser Companion">
+  {(onBrowserSetup||received||browserFetching)&&<section className="workflow-section browser-entry" aria-label="Browser Companion">
    <SelectionCard title={browserMedia?.title??'Browser Companion'} icon="video"
     preview={browserMedia&&<Thumbnail key={c.inspection!.id} url={browserMedia.thumbnail}/>}
     actions={<>{browserMedia&&downloadButton}{onBrowserSetup&&<button type="button" className="button button-secondary" onClick={onBrowserSetup}>Browser companion setup</button>}</>}
-    footer={browserMedia&&<DownloadOptions key={c.inspection!.id} c={c} media={browserMedia}/>}>
+    footer={browserFetching?<InspectionStatus controller={c}/>:browserMedia&&<DownloadOptions key={c.inspection!.id} c={c} media={browserMedia}/>}>
     {browserMedia&&facts(browserMedia)}
     {received&&<BrowserSource key={received.id} candidate={received} inspected={Boolean(browserMedia)} disabled={disabled||!c.capabilities}
      onInspect={candidate?.id===received.id&&!browserMedia?()=>void c.inspectBrowser(received.id):undefined}
@@ -69,8 +82,6 @@ export default function Downloader({controller:c,companion,onBrowserSetup}:{cont
    </SelectionCard>
   </section>}
   {c.error&&<div className="process-status" role="alert"><p className="selection-error">{displayPathText(c.error)}</p></div>}
-  {!active(c.job)&&c.lastEntry?.status==='waiting'&&<section className="process-status"><QueueNotice entry={c.lastEntry}/></section>}
-  <DownloadStatus controller={c}/>
   {c.capabilities&&<Disclosure className="engine-details field-help"><summary>Supported links and engines</summary><p>yt-dlp {c.capabilities.ytDlp} · Deno {c.capabilities.deno} · bundled FFmpeg / FFprobe</p><p>Site support varies. One completed item at a time. No playlists, live streams, login/cookie imports, DRM bypass or automatic engine updates.</p></Disclosure>}
  </div>;
 }

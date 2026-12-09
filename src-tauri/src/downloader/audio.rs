@@ -360,7 +360,7 @@ pub fn validate_refresh(expected: &Format, value: &Value, media: &Media) -> Resu
     }
     Ok(())
 }
-pub fn validate_source(expected: &Format, doc: &Value) -> Result<()> {
+fn source_language(doc: &Value) -> Result<Option<&str>> {
     let streams = doc["streams"].as_array().ok_or("Missing source streams")?;
     let audio: Vec<_> = streams
         .iter()
@@ -369,17 +369,36 @@ pub fn validate_source(expected: &Format, doc: &Value) -> Result<()> {
     if audio.len() != 1 {
         return Err("The selected source has missing or ambiguous embedded audio tracks. Inspect the link and select a separate audio track.".into());
     }
-    if let (Some(wanted), Some(actual)) = (
+    Ok(audio[0]["tags"]["language"].as_str())
+}
+
+fn language_conflicts(expected: &Format, actual: Option<&str>) -> bool {
+    matches!((
         expected
             .audio_details
             .language
             .as_deref()
             .and_then(language_tag),
-        audio[0]["tags"]["language"].as_str().and_then(language_tag),
-    ) {
-        if wanted != actual {
-            return Err("The downloaded audio language differs from the selected track. No output was published.".into());
-        }
+        actual.and_then(language_tag),
+    ), (Some(wanted), Some(actual)) if wanted != actual)
+}
+
+const WRONG_LANGUAGE: &str = "The downloaded audio language differs from the selected track. No output was published.";
+
+pub fn validate_downloaded_source(expected: &Format, doc: &Value, sole_unmarked_track: bool) -> Result<bool> {
+    let conflict = language_conflicts(expected, source_language(doc)?);
+    if conflict && !sole_unmarked_track {
+        return Err(WRONG_LANGUAGE.into());
+    }
+    Ok(conflict)
+}
+
+pub fn validate_output(expected: &Format, doc: &Value, unverified_language: bool) -> Result<()> {
+    let actual = source_language(doc)?;
+    if unverified_language && actual.is_some_and(|tag| tag != "und")
+        || !unverified_language && language_conflicts(expected, actual)
+    {
+        return Err(WRONG_LANGUAGE.into());
     }
     Ok(())
 }

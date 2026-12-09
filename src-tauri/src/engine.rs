@@ -29,6 +29,7 @@ pub enum OutputFormat {
     Bmp,
     #[serde(alias = "tif")]
     Tiff,
+    Ico,
 }
 pub const FORMATS: [OutputFormat; 8] = [
     OutputFormat::Mp4,
@@ -61,6 +62,7 @@ impl OutputFormat {
             Self::Webp => "webp",
             Self::Bmp => "bmp",
             Self::Tiff => "tiff",
+            Self::Ico => "ico",
         }
     }
     pub fn video(self) -> bool {
@@ -72,7 +74,7 @@ impl OutputFormat {
     pub fn image(self) -> bool {
         matches!(
             self,
-            Self::Jpg | Self::Png | Self::Webp | Self::Bmp | Self::Tiff
+            Self::Jpg | Self::Png | Self::Webp | Self::Bmp | Self::Tiff | Self::Ico
         )
     }
     pub fn codecs(self) -> (Option<&'static str>, &'static str) {
@@ -88,6 +90,7 @@ impl OutputFormat {
             | Self::Webp
             | Self::Bmp
             | Self::Tiff
+            | Self::Ico
             | Self::Html
             | Self::Txt
             | Self::Md => (None, ""),

@@ -23,7 +23,7 @@ test('every exposed native command has an explicit local capability',async()=>{
  const build=await readFile('src-tauri/build.rs','utf8');
  const handlers=[...main.match(/generate_handler!\[([\s\S]*?)\]/)[1].matchAll(/\w+::(\w+)/g)].map(m=>m[1]).sort();
  const declared=[...build.match(/\.commands\(&\[([\s\S]*?)\]/)[1].matchAll(/"(\w+)"/g)].map(m=>m[1]).sort();
- assert.deepEqual(declared,handlers,'A handler missing from AppManifest bypasses the explicit command ACL');
+ assert.deepEqual(declared,handlers,'Every native handler must be declared in AppManifest');
  const capability=await json('src-tauri/capabilities/main.json');
  assert.equal(capability.local,true);assert.equal(capability.remote,undefined);assert.deepEqual(capability.windows,['main']);
  const editor=await json('src-tauri/capabilities/sign-pdf.json');

@@ -17,7 +17,7 @@ export default function JobDetails({entry,history=false,showOutcome=true}:{entry
  });
  return <>{(sources.length>0||showOutcome&&!entry.source)&&<section className="job-source-details" aria-label="Source details">
    <h4>Source details</h4>
-   <p className="queue-source" dir="auto" role="region" aria-label="Source paths" tabIndex={0}>{sources.join('\n')||'Source details unavailable'}</p>
+   <p className="queue-source field-help" dir="auto" role="region" aria-label="Source paths" tabIndex={0}>{sources.join('\n')||'Source details unavailable'}</p>
  </section>}
  {destination&&<section className="job-output-details" aria-label="Destination">
    <h4>Destination</h4>

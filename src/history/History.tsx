@@ -2,7 +2,7 @@ import AppDialog from '../components/AppDialog';
 import {forgetHistoryThumbnails} from './thumbnails';
 import type {HistoryRecord} from './model';
 import {filterHistory} from './model';
-import RemoveDialog from './RemoveDialog';
+import {HistoryRemoveDialog} from './RemoveDialog';
 import {useCallback,useState} from 'react';
 import {invoke} from '@tauri-apps/api/core';
 import {QueueView} from '../queue/JobList';
@@ -12,10 +12,10 @@ export default function History(){
  const state=useHistory(),[query,setQuery]=useState(''),[task,setTask]=useState(''),[status,setStatus]=useState(''),[confirm,setConfirm]=useState(false),[error,setError]=useState('');
  const [removing,setRemoving]=useState<HistoryRecord>();const closeRemoval=useCallback(()=>setRemoving(undefined),[]);
  const records=filterHistory(state.records,query,task,status);
- const entries:Entry[]=records.map(r=>({id:r.id,historyThumbnailId:r.status==='completed'?r.id:undefined,historyOutput:r.status==='completed'?r.publishedFiles?.[0]?.path??r.output??undefined:undefined,type:r.task,title:r.title,source:r.source,destination:r.output??'',status:r.status,stage:r.failure??(r.status==='completed'?'Output saved and validated.':r.status==='cancelled'?'Cancelled.':'Failed.'),percent:null,startedAt:r.startedAt,finishedAt:r.finishedAt,summary:r.summary,savedDiagnostics:r.diagnostics,thumbnail:r.task==='Images to PDF'||r.task==='Merge PDF'?undefined:{category:r.category,state:{status:'idle',path:''}}}));
+ const entries:Entry[]=records.map(r=>({id:r.id,outputDeleted:r.outputDeleted,historyThumbnailId:r.status==='completed'&&!r.outputDeleted?r.id:undefined,historyOutput:r.status==='completed'&&!r.outputDeleted?r.publishedFiles?.[0]?.path??r.output??undefined:undefined,type:r.task,title:r.title,source:r.source,destination:r.output??'',status:r.status,stage:r.failure??(r.status==='completed'?'Output saved and validated.':r.status==='cancelled'?'Cancelled.':'Failed.'),percent:null,startedAt:r.startedAt,finishedAt:r.finishedAt,summary:r.summary,savedDiagnostics:r.diagnostics,thumbnail:r.task==='Images to PDF'||r.task==='Merge PDF'?undefined:{category:r.category,state:{status:'idle',path:''}}}));
  const support=<>
- {removing&&<RemoveDialog record={removing} onClosed={closeRemoval}/>}
- <div className="history-filters"><label>Search<input className="text-input" value={query} onChange={e=>setQuery(e.target.value)} placeholder="Title or filename"/></label><label>Task<select value={task} onChange={e=>setTask(e.target.value)}><option value="">All tasks</option>{['Converter','Images to PDF','Merge PDF','Sign PDF','Downloader'].map(t=><option key={t}>{t}</option>)}</select></label><label>Status<select value={status} onChange={e=>setStatus(e.target.value)}><option value="">All status</option>{['completed','failed','cancelled'].map(t=><option key={t} value={t}>{t[0].toUpperCase()+t.slice(1)}</option>)}</select></label></div>
+ {removing&&<HistoryRemoveDialog record={removing} onClosed={closeRemoval}/>}
+ <div className="history-filters"><label>Search<input className="text-input" value={query} onChange={e=>setQuery(e.target.value)} placeholder="Title or filename"/></label><label><span className="dropdown-label">Task</span><select value={task} onChange={e=>setTask(e.target.value)}><option value="">All tasks</option>{['Converter','Images to PDF','Merge PDF','Sign PDF','Downloader'].map(t=><option key={t}>{t}</option>)}</select></label><label><span className="dropdown-label">Status</span><select value={status} onChange={e=>setStatus(e.target.value)}><option value="">All status</option>{['completed','failed','cancelled'].map(t=><option key={t} value={t}>{t[0].toUpperCase()+t.slice(1)}</option>)}</select></label></div>
  {state.error&&<div className="selection-error" role="alert">{state.error}<button className="button button-secondary" onClick={()=>void history.change({action:'load'})}>Retry</button></div>}
  {!state.enabled&&<p className="field-help">Saving job history is off in Settings. Existing records are retained.</p>}
  {confirm&&<AppDialog title="Clear history" onClosed={()=>setConfirm(false)}>{controls=><><p>Clear all saved job records? Output files remain untouched.</p><div className="queue-actions"><button autoFocus className="button button-secondary" onClick={controls.dismiss}>Keep history</button><button className="button button-secondary button-destructive" onClick={()=>{controls.close();void history.change({action:'clear'}).then(()=>forgetHistoryThumbnails());}}>Clear history</button></div></>}</AppDialog>}

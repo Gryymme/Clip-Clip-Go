@@ -369,16 +369,22 @@ fn bound_track_survives_replanning_and_missing_or_changed_tracks_fail_closed() {
     )
     .is_err());
     assert!(audio::validate_refresh(expected, &json!({"format_id":"251-20"}), &m).is_err());
-    assert!(audio::validate_source(
+    assert!(audio::validate_downloaded_source(
         expected,
-        &json!({"streams":[{"codec_type":"audio","tags":{"language":"tam"}}]})
+        &json!({"streams":[{"codec_type":"audio","tags":{"language":"tam"}}]}),
+        false,
     )
     .is_err());
-    assert!(audio::validate_source(
+    assert!(audio::validate_downloaded_source(
         expected,
-        &json!({"streams":[{"codec_type":"audio"},{"codec_type":"audio"}]})
+        &json!({"streams":[{"codec_type":"audio"},{"codec_type":"audio"}]}),
+        false,
     )
     .is_err());
+    for tags in [json!({}), json!({"language":"eng"})] {
+        let doc = json!({"streams":[{"codec_type":"audio","tags":tags}]});
+        assert!(!audio::validate_downloaded_source(expected, &doc, false).unwrap());
+    }
 }
 
 #[test]
@@ -488,6 +494,7 @@ fn bundled_yt_dlp_projection_retains_track_identity_and_preference_without_media
 
 struct TrackRunner {
     failure: &'static str,
+    unmarked: bool,
     selectors: Mutex<Vec<String>>,
 }
 impl Runner for TrackRunner {
@@ -505,7 +512,7 @@ impl Runner for TrackRunner {
         if name.contains("yt-dlp") {
             let selector = &args[args.iter().position(|a| a == "--format").unwrap() + 1];
             self.selectors.lock().unwrap().push(selector.clone());
-            assert_eq!(selector, "all[format_id='140-20'][language='en-US']");
+            assert_eq!(selector, if self.unmarked { "all[format_id='140'][language='ar']" } else { "all[format_id='140-20'][language='en-US']" });
             if self.failure == "missing" {
                 return Ok(crate::process::Captured {
                     stdout,
@@ -516,13 +523,17 @@ impl Runner for TrackRunner {
             }
             let output = &args[args.iter().position(|a| a == "--output").unwrap() + 1];
             fs::write(output, b"owned downloaded audio").unwrap();
-            let mut record = audio_format(
+            let mut record = if self.unmarked {
+                let mut format = audio_format("140", Some("ar"), "medium", -1.0, 129);
+                format["id"] = json!(if self.failure == "different-item" {"another-item"} else {"J6OIGfzgK_I"});
+                format
+            } else { audio_format(
                 "140-20",
                 Some("en-US"),
                 "English (US) original (default), medium",
                 10.0,
                 129,
-            );
+            ) };
             if self.failure == "changed" {
                 record = audio_format("140-20", Some("ta"), "Tamil, medium", -1.0, 320);
             }
@@ -532,7 +543,11 @@ impl Runner for TrackRunner {
             record["filepath"] = json!(output);
             handler.as_mut().unwrap()(&format!("CCG_DONE:{record}"));
         } else if name.contains("ffprobe") {
-            let stream = json!({"codec_type":"audio","codec_name":"aac","sample_rate":"48000","channels":2,"tags":{"language":if self.failure=="probe-language"{"tam"}else{"eng"}}});
+            let output_probe = Path::new(args.last().unwrap()).file_stem().unwrap() == "output";
+            let language = if self.failure == "probe-language" { "tam" }
+                else if self.unmarked && output_probe && self.failure != "mislabelled-output" { "und" }
+                else { "eng" };
+            let stream = json!({"codec_type":"audio","codec_name":"aac","sample_rate":"48000","channels":2,"tags":{"language":language}});
             let streams = if self.failure == "ambiguous" {
                 vec![stream.clone(), stream]
             } else {
@@ -546,7 +561,7 @@ impl Runner for TrackRunner {
             assert!(args.windows(2).any(|p| p == ["-map", "0:a:0"]));
             assert!(args
                 .windows(2)
-                .any(|p| p == ["-metadata:s:a:0", "language=eng"]));
+                .any(|p| p == ["-metadata:s:a:0", if self.unmarked { "language=und" } else { "language=eng" }]));
             fs::write(args.last().unwrap(), b"owned validated output").unwrap();
         }
         Ok(crate::process::Captured {
@@ -601,6 +616,7 @@ fn both_input_flows_execute_exact_track_and_reject_changed_missing_or_ambiguous_
             let p = plan::build(&m, &s, &e).unwrap();
             let runner = TrackRunner {
                 failure,
+                unmarked: false,
                 selectors: Mutex::new(vec![]),
             };
             let control = Control::default();
@@ -633,6 +649,46 @@ fn both_input_flows_execute_exact_track_and_reject_changed_missing_or_ambiguous_
             );
             control.cleanup();
         }
+    }
+}
+
+#[test]
+fn exact_youtube_item_with_conflicting_lone_track_tags_is_published_without_a_language_claim() {
+    let url = "https://www.youtube.com/shorts/J6OIGfzgK_I";
+    let e = fake_engines();
+    let t = Tools { yt: "yt-dlp.exe".into(), deno: "deno.exe".into() };
+    let dir = dir();
+    for (case, another_track, expected_success) in [
+        ("ok", false, true),
+        ("different-item", false, false),
+        ("ambiguous", false, false),
+        ("mislabelled-output", false, false),
+        ("other-language-track", true, false),
+    ] {
+        let mut hls = audio_format("233", Some("ar"), "Default", -1.0, 64);
+        hls["protocol"] = json!("m3u8_native");
+        hls["language_preference"] = Value::Null;
+        let mut formats = vec![hls, audio_format("140", Some("ar"), "medium", -1.0, 129)];
+        if another_track {
+            formats.push(audio_format("141", Some("en"), "English", -1.0, 160));
+        }
+        let doc = json!({"id":"J6OIGfzgK_I","title":"Riverside fixture","extractor_key":"Youtube","duration":4,"formats":formats});
+        let media = metadata::parse(&serde_json::to_vec(&doc).unwrap(), url).unwrap();
+        let selected = media.formats.iter().find(|f| f.id == "140").unwrap();
+        let mut s = settings();
+        s.mode = "audio".into();
+        s.format = "m4a".into();
+        s.audio_source = "140".into();
+        s.audio_track = selected.audio_track.clone();
+        let p = plan::build(&media, &s, &e).unwrap();
+        let inspected = Inspected { id: 1, input: MediaInput::Page(url.into()), media };
+        let runner = TrackRunner { failure: case, unmarked: true, selectors: Mutex::new(vec![]) };
+        let control = Control::default();
+        let result = execute(&t, &e, &inspected, &s, &p, dir.path(), case, &control, &runner, Arc::new(|_, _, _| {}));
+        assert_eq!(result.is_ok(), expected_success, "{case}: {result:?}");
+        assert_eq!(dir.path().join(format!("{case}.m4a")).exists(), expected_success);
+        assert_eq!(runner.selectors.lock().unwrap().len(), 1);
+        control.cleanup();
     }
 }
 

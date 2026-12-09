@@ -25,6 +25,7 @@ export interface MediaInfo {
 export type JobPhase = 'validating' | 'choosingDestination' | 'running' | 'verifying' | 'cancelling' | 'succeeded' | 'failed' | 'cancelled';
 export interface ConversionJob {
   id: number; revision: number; phase: JobPhase; inputPath: string; destination: string | null;
+  publicationId?: number | null;
   format: ConversionFormat; duration: number | null; seconds: number; percent: number | null; message: string;
   pagesDone?: number | null; pagesTotal?: number | null;
 }
@@ -37,6 +38,7 @@ export function imageOutputHelp(info: ImageInfo | null, output: OutputFormat | '
   if (output === 'jpg') return info.hasAlpha
     ? 'JPEG cannot preserve transparency. Transparent areas will be composited onto white. JPEG uses quality 90.'
     : 'JPEG uses quality 90 and may change image detail.';
+  if (output === 'ico') return 'ICO preserves transparency and fits within 256 × 256 pixels.';
   return 'Transparency is preserved. Output uses 8-bit channels; WebP encoding is lossless for these normalized pixels.';
 }
 export function jobIsBusy(job: ConversionJob | null): boolean {

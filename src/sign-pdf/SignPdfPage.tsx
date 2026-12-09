@@ -6,8 +6,8 @@ import {DropSelection, SelectionCard} from '../converter/SelectionCard';
 import {FileCard, readableSize} from '../converter/FileSummary';
 import {claimPdfDrop} from '../converter/native';
 import {selectionError, type NativeFile} from '../converter/selection';
-import {displayPathText} from '../pathDisplay';
-import {featureResults, submitSignPdfExport, useQueue} from '../queue/session';
+import {featureResults, submitSignPdfExport, useFeatureResult} from '../queue/session';
+import {canRepeat} from '../queue/featureResults';
 import RemoveButton from '../components/RemoveButton';
 
 type SelectedPdf = NativeFile & {pages:number};
@@ -17,11 +17,13 @@ const noDraft:DraftState = {staged:false, editorOpen:false, exporting:false};
 
 export function useSignPdfSelection() {
   const [file, setFile] = useState<SelectedPdf | null>(null);
+  const [selectionVersion, setSelectionVersion] = useState(0);
   const [working, setWorking] = useState<Action | null>(null);
   const [draft, setDraft] = useState(noDraft);
   const [submittedId, setSubmittedId] = useState<string | null>(null);
   const busy = useRef(false);
   const revision = useRef(0);
+  const operationKey = file ? JSON.stringify([file.path, selectionVersion]) : undefined;
   const refresh = useCallback(async () => {
     const version = ++revision.current;
     const state = await invoke<DraftState>('sign_pdf_state');
@@ -79,11 +81,12 @@ export function useSignPdfSelection() {
     const pages = await invoke<number>('probe_sign_pdf', {inputPath:chosen.path});
     await invoke('clear_sign_pdf_draft');
     setSubmittedId(null);
+    setSelectionVersion(version => version + 1);
     setFile({...chosen, pages});
   });
 
   return {
-    file, working, draft, submittedId, choose,
+    file, working, draft, submittedId, choose, operationKey,
     remove: () => run('remove', async () => {
       await invoke('clear_sign_pdf_draft');
       setSubmittedId(null);
@@ -93,7 +96,7 @@ export function useSignPdfSelection() {
       if (file) await invoke('open_sign_pdf', {inputPath:file.path});
     }),
     exportPdf: () => run('export', async () => {
-      const id = await submitSignPdfExport();
+      const id = await submitSignPdfExport(operationKey);
       if (id) setSubmittedId(id);
     }),
   };
@@ -101,9 +104,10 @@ export function useSignPdfSelection() {
 
 export function SignPdfPage({selection:s}: {selection:ReturnType<typeof useSignPdfSelection>}) {
   const upload = useRef<HTMLButtonElement>(null);
-  const entries = useQueue();
-  const job = entries.find(item => item.id === s.submittedId);
+  const result = useFeatureResult('Sign PDF');
   const selectingLocked = Boolean(s.working) || s.draft.editorOpen;
+  // Publishing releases the draft. Repeating starts a new signing session for the same selection.
+  const repeat = !selectingLocked && !s.draft.staged && !s.draft.exporting && canRepeat(result,s.operationKey);
   return <div className="converter">
     <section className="workflow-section" aria-label="PDF file">
       <DropSelection multiple={false} locked={selectingLocked} onDrop={s.choose} onError={message=>featureResults.fail('Sign PDF', message)}>
@@ -116,7 +120,7 @@ export function SignPdfPage({selection:s}: {selection:ReturnType<typeof useSignP
             {s.draft.staged && <button type="button" className="button button-primary" onClick={() => void s.exportPdf()}
               disabled={selectingLocked || s.draft.exporting}>{s.working === 'export' ? 'Choosing destination…' : 'Save'}</button>}
             <button type="button" className={'button ' + (s.draft.staged ? 'button-secondary' : 'button-primary')} onClick={() => void s.open()}
-              disabled={Boolean(s.working) || s.draft.exporting}>{s.working === 'open' ? 'Opening…' : s.draft.staged ? 'Edit' : 'Sign PDF'}</button>
+              disabled={Boolean(s.working) || s.draft.exporting}>{s.working === 'open' ? 'Opening…' : s.draft.staged ? 'Edit' : repeat ? 'Sign PDF again' : 'Sign PDF'}</button>
             {!s.draft.staged && <button type="button" className="button button-secondary" onClick={() => void s.choose()} disabled={selectingLocked}>{s.working === 'upload' ? 'Checking PDF…' : 'Replace'}</button>}
             <RemoveButton label="Remove selected PDF" onClick={() => {
               void s.remove().then(() => requestAnimationFrame(() => upload.current?.focus()));
@@ -128,6 +132,5 @@ export function SignPdfPage({selection:s}: {selection:ReturnType<typeof useSignP
       </DropSelection>
       <p className="field-help">Editing may invalidate existing digital signatures.</p>
     </section>
-    {job && ['waiting','running','cancelling'].includes(job.status) && <p className="field-help" role="status">{job.status === 'waiting' ? 'Added to Queue.' : displayPathText(job.stage)}</p>}
   </div>;
 }

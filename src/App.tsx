@@ -1,9 +1,8 @@
 import {SetupDialog} from './companion/CompanionPanel';
 import History from './history/History';
 import { useEffect, useReducer, useRef, useState } from 'react';
-import {active as downloadActive} from './downloader/model';
 import Queue from './queue/Queue';
-import Downloader, { DownloadStatus } from './downloader/Downloader';
+import Downloader from './downloader/Downloader';
 import { useDownloader } from './downloader/useDownloader';
 import Settings from './components/Settings';
 import {useCompanion} from './companion/useCompanion';
@@ -12,9 +11,7 @@ import MergePdf from './converter/MergePdf';
 import {SignPdfPage, useSignPdfSelection} from './sign-pdf/SignPdfPage';
 import ImagesToPdf from './converter/ImagesToPdf';
 import AppShell from './components/AppShell';
-import { pages, isConversionPage, type PageName } from './navigation';
-import { JobStatus } from './converter/ConversionControls';
-import { jobIsBusy } from './converter/conversion';
+import { isFeaturePage, type PageName } from './navigation';
 import { initialSelection, selectionReducer } from './converter/selection';
 import { useConversion } from './converter/useConversion';
 import FeatureResult from './queue/FeatureResult';
@@ -30,8 +27,8 @@ export default function App() {
   const companion=useCompanion();
   const download = useDownloader(Boolean(conversion.engine?.ready),companion.status.candidate?.id);
   useEffect(()=>{if(companion.status.candidate)setActivePage('Downloader');},[companion.status.candidate?.id]);
-  const page = pages.find(page => page.name === activePage)!;
   return <AppShell activePage={activePage} onNavigate={setActivePage}>
+    {isFeaturePage(activePage) && <FeatureResult key={activePage} type={activePage}/>}
     {activePage === 'Downloader' ? <Downloader controller={download} companion={companion} onBrowserSetup={()=>setBrowserSetup(true)} />
       : activePage === 'Converter' ? <Converter state={selection} dispatch={dispatchSelection} busy={selectionBusy} conversion={conversion} />
       : activePage === 'Images to PDF' ? <ImagesToPdf conversion={conversion} selecting={selection.selecting} />
@@ -39,10 +36,7 @@ export default function App() {
       : activePage === 'Sign PDF' ? <SignPdfPage selection={signPdf} />
       : activePage === 'Queue' ? <Queue />
       : activePage === 'History' ? <History />
-      : activePage === 'Settings' ? <Settings companion={companion} /> : <section className="placeholder" aria-labelledby="placeholder-title"><h2 id="placeholder-title">Not implemented yet</h2><p>{page.description}</p></section>}
-    {activePage !== 'Queue' && !isConversionPage(activePage) && jobIsBusy(conversion.job) && <JobStatus controller={conversion} />}
-    {activePage !== 'Queue' && activePage !== 'Downloader' && downloadActive(download.job) && <DownloadStatus controller={download} />}
-    {(isConversionPage(activePage) || activePage === 'Downloader' || activePage === 'Sign PDF') && <FeatureResult key={activePage} type={activePage}/>}
+      : <Settings companion={companion} />}
     {browserSetup&&<SetupDialog controller={companion} onClose={()=>setBrowserSetup(false)}/>}
   </AppShell>;
 }

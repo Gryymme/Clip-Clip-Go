@@ -12,19 +12,27 @@ const fixture=String.raw`
 import React,{useEffect,useState} from 'react';import {createRoot} from 'react-dom/client';
 import Shell from '../../src/components/AppShell';import Disclosure from '../../src/components/Disclosure';
 import Downloader from '../../src/downloader/Downloader';import {useDownloader} from '../../src/downloader/useDownloader';
+import FeatureResult from '../../src/queue/FeatureResult';
 import {JobStatus} from '../../src/converter/ConversionControls';import {contract} from '../../src/downloader/model';
 const original={id:'en',language:'en-US',name:'English (United States) (original)',original:true,isDefault:true,descriptive:false,dubbed:false};
 const dub={...original,id:'ta',language:'ta',name:'தமிழ் (dubbed)',original:false,isDefault:false,dubbed:true};
 const f=(id,extra)=>({id,ext:'webm',video:false,audio:false,uncertain:false,vcodec:null,acodec:null,height:null,width:null,fps:null,bitrate:null,size:null,approximateSize:false,sampleRate:48000,channels:2,...extra});
 const media={title:'Realistic metadata fixture',source:'Fixture',thumbnail:'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7',duration:5,audioTracks:[original,dub],defaultAudioTrack:'en',formats:[f('a-ta',{audio:true,acodec:'aac',audioTrack:'ta',bitrate:320}),f('v-webm',{video:true,vcodec:'vp9',height:1080,fps:30}),f('a-en',{audio:true,acodec:'opus',audioTrack:'en',bitrate:128}),f('combined',{video:true,audio:true,vcodec:'h264',acodec:'aac',audioTrack:'ta',ext:'mp4',height:360,fps:30})]};
-window.nativeCalls=[];let inspectionId=1,kind='Demo data',current=null;
+window.nativeCalls=[];let inspectionId=1,kind='Demo data',current=null,transfer=null;
 const originalUrl='https://example.test/public';
 const candidate=id=>({id,pageUrl:'https://example.test/page',mediaUrl:'https://example.test/manifest',mediaType:'hls',title:'Candidate '+id,expiresAt:Date.now()+600000});
 window.releaseInspection=()=>{current={...current,stage:'ready',revision:2};};
+window.updateTransfer=change=>{transfer={...transfer,...change,revision:transfer.revision+1};};
+window.finishDownload=()=>updateTransfer({stage:'succeeded',message:'Saved'});
 const selectedMedia=()=>{if(kind==='Empty')return {...media,formats:[],audioTracks:[],defaultAudioTrack:null};if(kind==='One')return {...media,audioTracks:[original],formats:media.formats.filter(f=>!f.audioTrack||f.audioTrack==='en')};if(kind!=='Worst case')return media;const audioTracks=[original,...Array.from({length:8},(_,i)=>({...dub,id:'ta'+i,name:'Commentary '+(i+1)+' — Đặng Thị Ngọc Hân'}))];return {...media,title:'王秀英 — 2026 Annual review (approved) '.repeat(4),audioTracks,formats:[...media.formats.filter(f=>!f.audioTrack||f.audioTrack==='en'),...audioTracks.slice(1).map(t=>f('a-'+t.id,{audio:true,acodec:'aac',audioTrack:t.id,bitrate:128}))]};};
 window.__TAURI_INTERNALS__={async invoke(cmd,args={}){nativeCalls.push({cmd,args});
  if(cmd==='download_capabilities')return {contract,encoders:contract.encoders.map(e=>e.id),ytDlp:'fixture',deno:'fixture'};
- if(cmd==='download_status')return current;
+ if(cmd==='download_status')return args.id===undefined?current:transfer;
+ if(cmd==='cancel_download'){
+  if(args.id!==current?.id)throw Error('Wrong operation cancelled.');
+  current={...current,stage:'cancelled',revision:current.revision+1};
+  return null;
+ }
  if(cmd==='inspect_download'||cmd==='inspect_browser_download'){
   const browserSource=cmd==='inspect_browser_download'?candidate(args.id):null;
   const m=selectedMedia(),name=browserSource?browserSource.id:args.url;
@@ -34,7 +42,10 @@ window.__TAURI_INTERNALS__={async invoke(cmd,args={}){nativeCalls.push({cmd,args
  if(cmd==='plan_download'){if(current?.id!==args.inspectionId)throw Error('Inspect again.');if(!current.media.formats.length)throw Error('No supported source stream is available.');const s=args.settings;const t=current.media.audioTracks.find(t=>t.id===s.audioTrack);const recommended=s.videoSource==='combined'?'mp4':s.audioTrack==='en'||!s.keepAudio?'webm':'mkv';return {recommendedFormat:s.mode==='video'?recommended:null,sources:['v-webm','a-'+s.audioTrack],videoSource:'v-webm',audioSource:'a-'+s.audioTrack,audioTrack:t,copyVideo:true,copyAudio:true,summary:'Output: '+s.format.toUpperCase()+' · Audio: verbose metadata',uncertain:false};}
  if(cmd==='choose_download_folder')return await new Promise(resolve=>{window.resolveSave=resolve;});
  if(cmd==='prepare_download'){if(current?.id!==args.inspectionId)throw Error('Wrong source submitted.');return {ticket:1,destination:'C:\Fixtures\chosen.webm',sourceHost:'fixture'};}
- if(cmd==='start_download')return {id:1,stage:'succeeded',message:'Saved',destination:'C:\Fixtures\chosen.webm',percent:null};
+ if(cmd==='start_download'){
+  transfer={id:10000,revision:1,stage:window.holdOutput?'downloading':'succeeded',message:'Receiving media',destination:'C:\\Fixtures\\chosen.webm',percent:50,bytes:512,total:1024,speed:null,eta:12};
+  return transfer;
+ }
  if(cmd==='discard_download')return null;
  throw Error('Unexpected isolated native command: '+cmd);
 }};
@@ -44,7 +55,7 @@ function Fixture(){const [received,setReceived]=useState(null),c=useDownloader(t
  useEffect(()=>{if(c.capabilities&&c.url&&!initial.current){initial.current=true;void c.inspect();}},[c.capabilities,c.url]);
  window.controller=c;window.receive=id=>setReceived(id?candidate(id):null);window.choosePage=setPage;window.more=()=>setRows(r=>r+4);window.phase=setPhase;window.chooseData=async name=>{kind=name;await c.inspectBrowser('fixture');};
  const job={id:50,phase,format:'pdf',percent:25,pagesTotal:4,pagesDone:1,message:'Processing page 1',inputPath:'C:/isolated/source.pdf',destination:'C:/isolated/output.pdf'};
- return <><Shell activePage={page} onNavigate={setPage}>{page==='Downloader'?<Downloader controller={c} onBrowserSetup={()=>{}} companion={{status:{phase:'connected',candidate:received},dismiss:()=>setReceived(null)}}/>:<><Disclosure className="outer"><summary>Supported formats</summary><button id="grow" onClick={()=>setRows(r=>r+4)}>More content</button>{Array.from({length:rows},(_,i)=><p key={i}>Row {i+1}</p>)}<Disclosure className="inner"><summary>Nested details</summary><input id="nested-input" className="text-input" aria-label="Nested input"/></Disclosure></Disclosure><input id="outline" className="text-input" aria-label="Outline"/><select id="reference-select" aria-label="Reference"><option>Regular option</option></select><button className="button button-secondary" id="reference-button">Reference button</button><JobStatus controller={{job,cancel:()=>{},cancelling:false,lastEntry:{id:'old',status:'completed'}}}/></>}</Shell><label id="fixture-controls">Data <select onChange={e=>void window.chooseData(e.target.value)}>{['Demo data','Worst case','Empty','One'].map(n=><option key={n}>{n}</option>)}</select></label></>;
+ return <><Shell activePage={page} onNavigate={setPage}>{page==='Downloader'?<><FeatureResult type="Downloader"/><Downloader controller={c} onBrowserSetup={()=>{}} companion={{status:{phase:'connected',candidate:received},dismiss:()=>setReceived(null)}}/></>:<><Disclosure className="outer"><summary>Supported formats</summary><button id="grow" onClick={()=>setRows(r=>r+4)}>More content</button>{Array.from({length:rows},(_,i)=><p key={i}>Row {i+1}</p>)}<Disclosure className="inner"><summary>Nested details</summary><input id="nested-input" className="text-input" aria-label="Nested input"/></Disclosure></Disclosure><input id="outline" className="text-input" aria-label="Outline"/><select id="reference-select" aria-label="Reference"><option>Regular option</option></select><button className="button button-secondary" id="reference-button">Reference button</button><JobStatus controller={{job,cancel:()=>{},cancelling:false,lastEntry:{id:'old',status:'completed'}}}/></>}</Shell><label id="fixture-controls">Data <select onChange={e=>void window.chooseData(e.target.value)}>{['Demo data','Worst case','Empty','One'].map(n=><option key={n}>{n}</option>)}</select></label></>;
 }
 createRoot(document.getElementById('root')).render(<Fixture/>);`;
 await writeFile(path.join(root,'fixture.tsx'),fixture);
@@ -108,7 +119,7 @@ try{
  await run("controller.change({audioTrack:'ta'})");await until("controller.plan&&controller.settings.format==='mkv'");
  assert.equal(await run("document.querySelector('#audio-setting').value"),'keep');
  assert.ok(await run(`(()=>{const card=document.querySelector('.browser-entry .file-container'),heading=card.querySelector('h2'),status=card.querySelector('.connection-pill');
-  return heading.nextElementSibling===status&&getComputedStyle(heading).marginBottom==='0px'&&getComputedStyle(status).marginTop==='0px'&&card.textContent.includes('Browser companion setup');})()`));
+  return heading.nextElementSibling===status&&getComputedStyle(heading).marginBottom==='0px'&&getComputedStyle(status).marginTop==='4px'&&card.textContent.includes('Browser companion setup');})()`));
  await chooseAudio('mute');
  assert.equal(await run("document.querySelector('#audio-track')===null"),true);
  await chooseAudio('keep');
@@ -122,7 +133,21 @@ try{
  await run("controller.change({mode:'video'})");await until("controller.plan&&controller.settings.mode==='video'");assert.equal(await run('controller.settings.format'),'mp4');
  // Reinspection releases only the container override; both input paths retain native audio identity.
  await run("controller.inspectBrowser('fixture')");await until("controller.plan&&controller.settings.format==='webm'");
- await run("controller.setUrl('https://example.test/public')");await wait();await run('controller.inspect()');await until("controller.plan&&controller.settings.format==='webm'");
+ await run("controller.setUrl('https://example.test/public');window.holdInspection=true");await wait();await run('controller.inspect()');
+ await until("document.querySelector('.download-link-card .file-summary-footer [role=status]')?.textContent==='Fetching Media'");
+ assert.ok(await run("!document.querySelector('.browser-entry .inspection-status, progress')"));
+ assert.equal(await run("getComputedStyle(document.querySelector('.inspection-spinner')).animationName"),'inspection-spin');
+ await cdp('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-motion',value:'reduce'}]},sessionId);
+ assert.equal(await run("getComputedStyle(document.querySelector('.inspection-spinner')).animationName"),'none');
+ await cdp('Emulation.setEmulatedMedia',{features:[]},sessionId);
+ const inspectionCancel="document.querySelector('.inspection-status button[aria-label=\"Cancel inspection\"]')";
+ const rightAligned=`(()=>{const button=${inspectionCancel},row=button.closest('.inspection-status');return Math.abs(button.getBoundingClientRect().right-row.getBoundingClientRect().right)<1&&button.getBoundingClientRect().left>row.querySelector('p').getBoundingClientRect().right;})()`;
+ assert.ok(await run(rightAligned));
+ await run(`window.cancelledLink=controller.inspectionJob.id;${inspectionCancel}.click()`);
+ await until("!document.querySelector('.inspection-status')");
+ assert.ok(await run("nativeCalls.some(c=>c.cmd==='cancel_download'&&c.args.id===cancelledLink)&&!controller.inspection"));
+ await run("controller.inspect()");await until("controller.inspectionJob?.id>cancelledLink");
+ await run("window.holdInspection=false;releaseInspection()");await until("controller.plan&&controller.settings.format==='webm'");
  assert.equal(await run('controller.settings.audioTrack'),'en');
  assert.ok(await run("document.querySelector('#download-mode').closest('section[aria-label]').ariaLabel==='Media Link'"));
  assert.ok(await run("!!document.querySelector('section[aria-label=\"Media Link\"] img')"));
@@ -130,8 +155,11 @@ try{
  await checkExpandedSettings();
  // A replacement browser candidate wins over a late native inspection and owns its eventual Save.
  await run("window.holdInspection=true;receive('older')");await until("controller.busy");
- await run("receive('newer')");await wait();await run("releaseInspection()");
+ await until("document.querySelector('.browser-entry .file-summary-footer [role=status]')?.textContent==='Fetching Media'");
+ assert.ok(await run("!document.querySelector('.download-link-card .inspection-status, progress')"));
+ await run("receive('newer')");await until("!document.querySelector('.inspection-status')");await run("releaseInspection()");
  await until("nativeCalls.some(c=>c.cmd==='inspect_browser_download'&&c.args.id==='newer')");
+ await until("document.querySelector('.browser-entry .inspection-status [role=status]')?.textContent==='Fetching Media'");
  assert.equal(await run("document.querySelector('#download-mode')===null"),true);
  assert.ok(await run("!document.querySelector('main').textContent.includes('Retrieved older')"));
  await run("window.holdInspection=false;releaseInspection()");await until("controller.plan&&controller.inspection.source.candidateId==='newer'");
@@ -147,14 +175,40 @@ try{
  const submittedInspection=await run("controller.inspection.id");
  await run("document.querySelector('section[aria-label=\"Browser Companion\"] .file-summary-actions .button-primary').click()");
  await until("window.resolveSave&&controller.pending");
- await run("receive('after-save');resolveSave({folder:'C:\\\\Fixtures',name:'chosen'})");
+ await run("window.holdOutput=true;window.holdInspection=true;receive('after-save');resolveSave({folder:'C:\\\\Fixtures',name:'chosen'})");
  await until("nativeCalls.some(c=>c.cmd==='prepare_download')");
  const submission=await run("nativeCalls.find(c=>c.cmd==='prepare_download').args");
  assert.equal(submission.inspectionId,submittedInspection);
  assert.equal(submission.settings.format,'webm');
  assert.equal(submission.settings.keepAudio,false);
  assert.equal(submission.name,'chosen');
- await until("controller.plan&&controller.inspection.source.candidateId==='after-save'");
+ await until("document.querySelector('.browser-entry .inspection-status')&&document.querySelector('.feature-progress-track')?.getAttribute('aria-valuenow')==='50'");
+ assert.equal(await run("document.querySelector('.feature-progress-track').nextElementSibling.textContent"),'About 12 seconds remaining…');
+ assert.ok(await run("!document.querySelector('.feature-active').textContent.includes('Receiving media')"));
+ await run('updateTransfer({eta:1})');
+ await until("document.querySelector('.feature-progress-track').nextElementSibling.textContent==='About 1 second remaining…'");
+ await run("updateTransfer({stage:'finalizing',message:'Validating before publication…'})");
+ await until("document.querySelector('.feature-progress-track').nextElementSibling.matches('.queue-actions')");
+ assert.ok(await run("!document.querySelector('.feature-active').textContent.includes('Validating before publication')"));
+ assert.ok(await run(rightAligned));
+ assert.ok(await run(`(()=>{const active=document.querySelector('.feature-active .job-card'),source=document.querySelector('.download-link-card .file-container');
+  const a=active.getBoundingClientRect(),b=source.getBoundingClientRect();return a.bottom<b.top&&Math.abs(a.left-b.left)<1&&Math.abs(a.right-b.right)<1;})()`));
+ await run(`window.cancelledBrowser=controller.inspectionJob.id;${inspectionCancel}.click()`);
+ await until("!document.querySelector('.inspection-status')&&document.querySelector('.active-operation-cancel')?.textContent==='Cancel'");
+ assert.ok(await run("nativeCalls.filter(c=>c.cmd==='cancel_download').at(-1).args.id===cancelledBrowser&&cancelledBrowser!==10000"));
+ await run("receive('after-cancel')");await until("controller.inspectionJob?.id>cancelledBrowser");
+ await run("window.holdInspection=false;releaseInspection()");
+ await until("controller.plan&&controller.inspection.source.candidateId==='after-cancel'");
+ await run("finishDownload()");
+ await until("document.querySelector('.feature-result h2')?.textContent==='Downloaded media'");
+ assert.ok(await run("!document.querySelector('.browser-entry .button-primary').textContent.endsWith('again')"));
+ assert.ok(await run("document.querySelector('.page-content').firstElementChild.matches('.feature-result')&&Boolean(document.querySelector('.page-header p'))"));
+ await run("window.holdOutput=false;window.resolveSave=null;document.querySelector('.browser-entry .button-primary').click()");
+ await until("window.resolveSave&&controller.pending");
+ await run("resolveSave({folder:'C:\\\\Fixtures',name:'second'})");
+ await until("document.querySelector('.browser-entry .button-primary')?.textContent==='Download WEBM again'");
+ await chooseAudio('mute');
+ assert.ok(await run("!document.querySelector('.browser-entry .button-primary').textContent.endsWith('again')"));
  await run("receive(null)");await wait();
  await run('controller.inspect()');await until("controller.plan&&controller.inspection.source.kind==='link'");
  const inspections=await run("nativeCalls.filter(x=>x.cmd.startsWith('inspect_')).length");

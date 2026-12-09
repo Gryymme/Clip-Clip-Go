@@ -222,7 +222,7 @@ try {
         : {ticket:outcome === 'success' ? 2 : 1,name:file.name,source:file.path,destination:'C:\\Fixtures\\edited.pdf'};
       if (command === 'run_sign_pdf_save') {
         if (args.ticket === 1) throw 'Output exists';
-        return 'C:\\Fixtures\\edited.pdf';
+        return {destination:'C:\\Fixtures\\edited.pdf',publicationId:15};
       }
       if (command === 'cancel_sign_pdf_save') return;
       assert.fail(command);

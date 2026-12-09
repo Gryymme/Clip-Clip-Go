@@ -9,10 +9,18 @@ import {sourceIsCurrent, type DownloadInspection, type InspectionSource} from '.
 
 export function useDownloader(engineReady:boolean, pendingCandidateId?:string){
  const [url,setUrl]=useState(''),[job,setJob]=useState<DownloadJob|null>(null),[retrieved,setInspection]=useState<DownloadInspection|null>(null);
+ const [startingInspection,setStartingInspection]=useState<InspectionSource|null>(null);
+ const [cancellingInspectionId,setCancellingInspectionId]=useState<number|null>(null);
  const request=useRef<{id:number;source:InspectionSource}|null>(null);
  const lastHandled=useRef<number>(0);
  const browserAttempt=useRef<string|null>(null);
  const inspection=retrieved&&retrieved.id===job?.id&&sourceIsCurrent(retrieved.source,url,pendingCandidateId)?retrieved:null;
+ const inspectionJob = job && active(job) && request.current?.id === job.id ? job : null;
+ const cancellingInspection = inspectionJob!==null&&(inspectionJob.stage==='cancelling'||inspectionJob.id===cancellingInspectionId);
+ const loadingSource = startingInspection ?? (inspectionJob && request.current?.source);
+ const fetchingSource = loadingSource && sourceIsCurrent(loadingSource,url,pendingCandidateId) ? loadingSource : null;
+ const currentSelection=useRef({url,pendingCandidateId});
+ currentSelection.current={url,pendingCandidateId};
  const [settings,setSettings]=useState(initialSettings),[capabilities,setCapabilities]=useState<Capabilities|null>(null),[error,setError]=useState<string|null>(null),[pending,setPending]=useState(false),[name,setName]=useState('media'),[plan,setPlan]=useState<DownloadPlan|null>(null),[planning,setPlanning]=useState(false),[planError,setPlanError]=useState<string|null>(null);
  const explicitVideoFormat=useRef<string|null>(null);
  const lock=useRef(false),initial=useRef<Promise<DownloadJob|null>|null>(null),capRequest=useRef<Promise<Capabilities>|null>(null),revision=useRef(0);
@@ -26,7 +34,6 @@ export function useDownloader(engineReady:boolean, pendingCandidateId?:string){
  const otherBusy=false;
  const outputEntry=entries.find(e=>e.download&&['running','cancelling'].includes(e.status))??[...entries].reverse().find(e=>e.download);
  const outputJob=outputEntry?.status==='cancelling'&&outputEntry.download?{...outputEntry.download,stage:'cancelling',message:'Cancelling and cleaning up…',percent:null}:outputEntry?.download;
- const visibleJob=active(job)?job:outputJob??job;
  useEffect(()=>{let live=true;initial.current??=invoke<DownloadJob|null>('download_status');initial.current.then(j=>{if(live)setJob(old=>mergeJob(old,j));}).catch(()=>{});return()=>{live=false;};},[]);
  useEffect(()=>{if(!engineReady)return;let live=true;capRequest.current??=invoke<Capabilities>('download_capabilities');capRequest.current.then(c=>{if(live){if(JSON.stringify(c.contract)!==JSON.stringify(contract)){// Object key ordering differs across the IPC serializer; compare canonical data.
  const canonical=(x:unknown):string=>JSON.stringify(x,(_k,v)=>v&&typeof v==='object'&&!Array.isArray(v)?Object.fromEntries(Object.entries(v).sort(([a],[b])=>a.localeCompare(b))):v);
@@ -84,15 +91,18 @@ export function useDownloader(engineReady:boolean, pendingCandidateId?:string){
  async function inspectSource(source:InspectionSource){
   if(lock.current||busy||otherBusy||!capabilities)return;
   lock.current=true;
-  setPending(true);setError(null);setInspection(null);setPlan(null);
+  setStartingInspection(source);setPending(true);setError(null);setInspection(null);setPlan(null);
   try{
    const next=source.kind==='link'
     ? await invoke<DownloadJob>('inspect_download',{url:source.url})
     : await invoke<DownloadJob>('inspect_browser_download',{id:source.candidateId});
    request.current={id:next.id,source};
    setJob(old=>mergeJob(old,next));
-  }catch(cause){featureResults.fail('Downloader',nativeError(cause));}
-  finally{lock.current=false;setPending(false);}
+  }catch(cause){
+   const current=currentSelection.current;
+   if(sourceIsCurrent(source,current.url,current.pendingCandidateId))featureResults.fail('Downloader',nativeError(cause));
+  }
+  finally{lock.current=false;setPending(false);setStartingInspection(null);}
  }
  function inspect(){
   const invalid=urlError(url);
@@ -117,10 +127,17 @@ export function useDownloader(engineReady:boolean, pendingCandidateId?:string){
    setSubmittedId(await submitDownload(selected.inspectionId,selected.settings,selected.name,selected.title,selected.source,input.thumbnail));
   }catch(cause){featureResults.fail('Downloader',nativeError(cause),input);}finally{lock.current=false;setPending(false);}
  }
- async function cancel(){
-  if(active(job)){try{await invoke('cancel_download',{id:job!.id});}catch(cause){setError(nativeError(cause));}}
-  else if(outputEntry)queue.cancel(outputEntry.id);
+ async function cancelInspection(){
+  if(!inspectionJob||cancellingInspection)return;
+  const {id}=inspectionJob;
+  setCancellingInspectionId(id);
+  try{await invoke('cancel_download',{id});}catch(cause){
+   setCancellingInspectionId(current=>current===id?null:current);
+   const activeRequest=request.current, current=currentSelection.current;
+   if(activeRequest?.id===id&&sourceIsCurrent(activeRequest.source,current.url,current.pendingCandidateId))setError(nativeError(cause));
+  }
  }
- return {browserSource:job?.browserSource,queueBusy,lastEntry,url,setUrl,job:visibleJob,inspection,settings,change,capabilities,error,pending,busy,otherBusy,plan:visiblePlan,planning,planError:localError??planError,inspect,inspectBrowser,start,cancel};
+ return {browserSource:job?.browserSource,queueBusy,lastEntry,url,setUrl,job:outputJob??null,inspection,settings,change,capabilities,error,pending,busy,otherBusy,plan:visiblePlan,planning,planError:localError??planError,inspect,inspectBrowser,start,
+  operationKey:planKey??undefined,fetchingSource,inspectionJob,cancellingInspection,cancelInspection,cancel:()=>{if(outputEntry)queue.cancel(outputEntry.id);}};
 }
 export type DownloaderController=ReturnType<typeof useDownloader>;

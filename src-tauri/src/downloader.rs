@@ -51,6 +51,7 @@ pub struct Job {
     diagnostics: Vec<Diagnostic>,
     media: Option<Media>,
     destination: Option<String>,
+    publication_id: Option<u64>,
     browser_source: Option<crate::companion::shared::Candidate>,
 }
 impl Job {
@@ -71,6 +72,7 @@ impl Job {
             diagnostics: Vec::new(),
             media: None,
             destination: None,
+            publication_id: None,
             browser_source: None,
         }
     }
@@ -231,7 +233,7 @@ impl Runtime {
             .cloned()
             .ok_or("Inspect the link again before downloading.".into())
     }
-    fn finish(&self, id: u64, result: Result<Option<PathBuf>>) {
+    fn finish(&self, id: u64, result: Result<Option<PathBuf>>, publication_id: Option<u64>) {
         self.update(id, |j| match result {
             Ok(path) => {
                 j.stage = if path.is_some() { "succeeded" } else { "ready" }.into();
@@ -242,6 +244,7 @@ impl Runtime {
                 }
                 .into();
                 j.destination = path.map(|p| p.to_string_lossy().into_owned());
+                j.publication_id = publication_id;
                 j.percent = None;
             }
             Err(error) => {
@@ -448,7 +451,7 @@ fn inspect_input(state: &Runtime, shared: &conversion::Runtime, input: MediaInpu
         })();
         operation.control.cleanup();
         drop(operation);
-        runtime.finish(id, result);
+        runtime.finish(id, result, None);
     });
     Ok(job)
 }
@@ -753,7 +756,7 @@ fn validate(doc: &Value, source: &Media, s: &Settings, p: &Plan) -> Result<()> {
         }
     }
     if let Some(a) = a {
-        audio::validate_source(a,doc)?;
+        audio::validate_output(a, doc, p.unverified_language)?;
         let out = stream(doc, "audio").ok_or(error)?;
         if let Some(ch) = s.channels.or(a.channels) {
             if out["channels"].as_u64() != Some(ch as u64) {
@@ -793,6 +796,7 @@ fn execute(
     let mut paths = Vec::new();
     let mut actual = inspected.media.clone();
     actual.duration = None;
+    let mut unverified_language = false;
     for (index, id) in p.sources.iter().enumerate() {
         control.check()?;
         notify(
@@ -834,6 +838,7 @@ fn execute(
             input_url.clone(),
         ]);
         let mut completed = None;
+        let mut sole_unmarked_track = false;
         let download_runner = ReportRunner {
             runner,
             stage: "downloading",
@@ -871,7 +876,7 @@ fn execute(
                 let path=records.file(stage.path(),id)?;
                 if p.audio_source.as_ref()==Some(id) {
                     let expected=inspected.media.formats.iter().find(|f|&f.id==id).ok_or("Selected audio source unavailable")?;
-                    records.validate_audio(expected,&inspected.media)?;
+                    sole_unmarked_track = records.validate_audio(expected, &inspected.media)?;
                 }
                 completed = Some(path);
                 break;
@@ -913,7 +918,8 @@ fn execute(
             }
         })?;
         if p.audio_source.as_ref()==Some(id) {
-            audio::validate_source(inspected.media.formats.iter().find(|f|&f.id==id).ok_or("Selected audio source unavailable")?,&doc)?;
+            let expected = expected_audio.ok_or("Selected audio source unavailable")?;
+            unverified_language = audio::validate_downloaded_source(expected, &doc, sole_unmarked_track)?;
         }
         if let Some(duration) = number(&doc["format"]["duration"]) {
             actual.duration = Some(actual.duration.unwrap_or(0.0).max(duration));
@@ -926,13 +932,14 @@ fn execute(
         actual_format(f, &doc);
         paths.push(path);
     }
-    let actual_plan = plan::reconcile(&actual, s, p, engines).map_err(|error| {
+    let mut actual_plan = plan::reconcile(&actual, s, p, engines).map_err(|error| {
         if error.contains("streams changed") {
             format!("Source validation failed: {error}")
         } else {
             format!("Output planning failed: {error}")
         }
     })?;
+    actual_plan.unverified_language = unverified_language;
     let input = if actual_plan.merge {
         notify("merging", "Merging selected video and audio streams…", None);
         let merged = stage.path().join("merged.mkv");
@@ -1127,12 +1134,10 @@ pub fn start_download(
                 )
             })
             .map(Some);
-        if let Ok(Some(path)) = &result {
-            output_core.record_output(path);
-        }
+        let publication_id = result.as_ref().ok().and_then(|path| path.as_ref()).and_then(|path| output_core.record_output(path));
         operation.control.cleanup();
         drop(operation);
-        runtime.finish(id, result);
+        runtime.finish(id, result, publication_id);
     });
     Ok(job)
 }

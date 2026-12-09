@@ -1,7 +1,7 @@
 import type {Entry,TaskType} from '../queue/scheduler.ts';
 import {jobTitle,safeTitle,savedTitle} from './title.ts';
 import {diagnosticSummary,type SavedDiagnostics} from '../queue/diagnostics.ts';
-export interface HistoryRecord {diagnostics?:SavedDiagnostics;thumbnail?:{key:string;output:string;size:number;modified:number};publishedFiles?:{path:string;size:number;modified:number}[];id:string;task:TaskType;title:string;status:'completed'|'failed'|'cancelled';startedAt:number;finishedAt:number;summary:string;source:string;output:string|null;failure:string|null;category:'image'|'audio'|'video'|'document'}
+export interface HistoryRecord {diagnostics?:SavedDiagnostics;thumbnail?:{key:string;output:string;size:number;modified:number};publishedFiles?:{path:string;size:number;modified:number}[];outputDeleted?:boolean;id:string;task:TaskType;title:string;status:'completed'|'failed'|'cancelled';startedAt:number;finishedAt:number;summary:string;source:string;output:string|null;failure:string|null;category:'image'|'audio'|'video'|'document'}
 export function clean(value:string){return /https?:|data:|token|signature|authorization|cookie|password|secret|referer|[?=]/i.test(value)?'[redacted]':value.replace(/[\u0000-\u001f\u007f]/g,'').slice(0,300);}
 export function recordFrom(entry:Entry):HistoryRecord|null {
  if(!entry.attemptId||!entry.startedAt||!entry.finishedAt||!['completed','failed','cancelled'].includes(entry.status))return null;

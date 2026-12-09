@@ -5,9 +5,12 @@ import type { DownloadJob } from '../downloader/model.ts';
 import type {SavedDiagnostics} from './diagnostics.ts';
 export type TaskType = 'Converter' | 'Images to PDF' | 'Merge PDF' | 'Sign PDF' | 'Downloader';
 export type Status = 'waiting' | 'running' | 'cancelling' | 'completed' | 'failed' | 'cancelled';
-export interface Progress { stage: string; percent: number | null; destination?: string; conversion?: ConversionJob; download?: DownloadJob; }
+export interface Progress { stage: string; percent: number | null; destination?: string; publicationId?:number; conversion?: ConversionJob; download?: DownloadJob; }
 export interface Entry extends Progress {
   id: string; type: TaskType; title: string; source: string; destination: string;
+  plannedDestination?: string; // The final path submitted with the job, independent of progress updates.
+  operationKey?: string; // Session-only comparison with the submitted inputs.
+  outputDeleted?: boolean;
   status: Status; error?: string;
   historyOutput?:string; historyThumbnailId?:string; savedDiagnostics?:SavedDiagnostics;
   attemptId?:string; startedAt?:number; finishedAt?:number; summary?:string; sourceHost?:string;
@@ -45,7 +48,7 @@ export class Scheduler {
     if (key && this.keys.has(key)) { void execution.dispose?.().catch(() => {}); return this.keys.get(key)!; }
     const id = `session-${++this.sequence}`;
     if (key) this.keys.set(key, id);
-    this.entries.push({...structuredClone(metadata), id, status:'waiting', stage:'Waiting', percent:null});
+    this.entries.push({...structuredClone(metadata), plannedDestination:metadata.destination, id, status:'waiting', stage:'Waiting', percent:null});
     this.executions.set(id, execution); this.emit(); void this.pump(); return id;
   }
   private async pump() {
@@ -86,6 +89,10 @@ export class Scheduler {
     [this.entries[a], this.entries[b]] = [this.entries[b], this.entries[a]]; this.emit();
   }
   remove(id: string) { const e = this.entries.find(e => e.id === id); if (!e || ['running','cancelling'].includes(e.status)) return; this.cancel(id); this.entries = this.entries.filter(e => e.id !== id); this.emit(); }
+  markOutputDeleted(publicationId: number) {
+    const entry = this.entries.find(e => e.publicationId === publicationId);
+    if (entry) this.patch(entry.id, {outputDeleted:true});
+  }
   clearFinished() { this.entries = this.entries.filter(e => !finished(e.status)); this.emit(); }
   shutdown() { this.stopped = true; this.entries.filter(e => e.status === 'waiting').forEach(e => this.cancel(e.id)); if (this.activeId) this.cancel(this.activeId); }
 }

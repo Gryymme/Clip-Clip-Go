@@ -38,7 +38,7 @@ try {
   ['Image loading','png','image',{preview:{state:{status:'loading',path:files[0].path},failed:noop}}],
   ['Image fallback','png','image',{image:{width:16384,height:976,format:'png',hasAlpha:true,orientationApplied:true},preview:{state:{status:'fallback',path:files[0].path},failed:noop},canConvert:true}],
   ['HEIC primary image','heic','image',{image:{width:3024,height:4032,format:'heic',hasAlpha:false,orientationApplied:true},canConvert:true}],
-  ['Video','mp4','video',{media:{duration:3723.5,video:{index:0,codec:'h264'},audio:null,container:'mp4',formats:[]}}],
+  ['Video','mp4','video',{engine:{ready:true,ffmpegVersion:'FFmpeg fixture',ffprobeVersion:'FFprobe fixture'},media:{duration:3723.5,video:{index:0,codec:'h264'},audio:null,container:'mp4',formats:[]}}],
   ['Audio','mp3','audio',{}],['PDF range','pdf','document',{pdf:{pages:500,hasText:true},pdfPages:'1-3, 499-500',outputIsFolder:true}],
   ['Scanned PDF','pdf','document',{pdf:{pages:500,hasText:false},outputIsFolder:true}],
   ['Invalid range','pdf','document',{pdf:{pages:500,hasText:true},pdfPages:'501',rangeError:'Choose pages between 1 and 500.',outputIsFolder:true}],
@@ -46,6 +46,7 @@ try {
   const file={...files[0],format,category};const state={...initialSelection,file,output:format==='pdf'?'png':format};
   const html=view('Converter',h(Converter,{state,dispatch:noop,busy:{current:false},conversion:{...base,...extra}}));assert.ok(html.includes('class="file-summary file-container"'));assert.ok(html.includes('File details'));assert.ok(!html.includes('Conversion mode'));assert.ok(!html.includes('Single file'));
   if(name==='Image fallback'){assert.ok(html.includes('aria-label="image file"'));assert.match(html,/class="file-summary-actions"><button[^>]*class="button button-primary"[^>]*>Convert file<\/button><button[^>]*>Replace<\/button>/);}
+  if(name==='Video'){assert.ok(html.includes('Supported formats'));assert.ok(!html.includes('Audio/video engine details'));}
   if(name==='Scanned PDF')assert.ok(html.includes('OCR is not supported'));
   if(name==='Invalid range')assert.ok(html.includes('aria-invalid="true"'));
   fixtures.push([name,html]);

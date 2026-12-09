@@ -45,7 +45,8 @@ fn authorized_youtube_fixture() {
         .query_pairs()
         .find(|(k, _)| k == "v")
         .map(|(_, v)| v.to_string())
-        .expect("This fixture expects the provided watch URL");
+        .or_else(|| parsed.path().strip_prefix("/shorts/").map(str::to_owned))
+        .expect("This fixture expects the provided watch or Shorts URL");
     let mut share = tauri::Url::parse(&format!("https://youtu.be/{id}")).unwrap();
     for (k, v) in parsed.query_pairs().filter(|(k, _)| k != "v") {
         share.query_pairs_mut().append_pair(&k, &v);
@@ -90,6 +91,9 @@ fn authorized_youtube_fixture() {
     let mut s:Settings=serde_json::from_value(json!({"mode":"video","format":"mp4","videoSource":"best","audioSource":"auto","resolution":null,"fps":null,"videoEncoder":"auto","quality":"preserve","videoKbps":null,"keepAudio":true,"audioEncoder":"auto","audioKbps":null,"sampleRate":null,"channels":null})).unwrap();
     s.video_source = source.id.clone();
     let p = plan::build(&media, &s, &e).unwrap();
+    println!("Planned audio: format {:?}, track {:?}, extractor language {:?}",
+        p.audio_source, p.audio_track.as_ref().map(|track| &track.id),
+        p.audio_track.as_ref().and_then(|track| track.language.as_deref()));
     let inspected = Inspected {
         id: 1,
         input: MediaInput::Page(url),
@@ -120,6 +124,7 @@ fn authorized_youtube_fixture() {
     .expect("Authorized download failed; inspect bounded diagnostics above");
     let doc = probe(&out, &e, &NativeRunner, &Control::default()).unwrap();
     assert!(stream(&doc, "video").is_some() && stream(&doc, "audio").is_some());
+    println!("Published audio language tag: {:?}", stream(&doc, "audio").unwrap()["tags"]["language"].as_str());
     println!(
         "Published and FFprobe-validated video/audio output ({} bytes)",
         fs::metadata(out).unwrap().len()

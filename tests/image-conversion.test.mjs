@@ -14,12 +14,14 @@ test('image formats are distinct from media engines and document plans', () => {
   for (const category of ['document','video','audio']) assert.equal(isImageFile({category}),false);
   assert.equal(isImageFile({category:'image'}),true);
   assert.equal(normalizeExtension('JPEG'),'jpg');assert.equal(normalizeExtension('TIF'),'tiff');
+  assert.equal(isImageFormat('ico'),true);assert.equal(normalizeExtension('ico'),null);
 });
 test('white compositing is explained for JPEG and alpha-preserving routes stay distinct', () => {
   const info={width:2,height:3,format:'png',hasAlpha:true,orientationApplied:false};
   assert.match(imageOutputHelp(info,'jpg'),/composited onto white/);
   assert.match(imageOutputHelp(info,'jpg'),/quality 90/);
   for(const format of ['png','webp','bmp','tiff']) assert.match(imageOutputHelp(info,format),/Transparency is preserved/);
+  assert.match(imageOutputHelp(info,'ico'),/preserves transparency.*256 × 256/);
   assert.doesNotMatch(imageOutputHelp({...info,hasAlpha:false},'jpg'),/Transparent areas/);
   assert.match(imageOutputHelp(null,'png'),/decode successfully/);
 });

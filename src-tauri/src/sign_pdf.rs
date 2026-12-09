@@ -543,7 +543,7 @@ pub async fn prepare_sign_pdf_export(window: WebviewWindow) -> Result<Option<Sav
 }
 
 #[tauri::command]
-pub async fn run_sign_pdf_save(window: WebviewWindow, ticket: u32) -> Result<String> {
+pub async fn run_sign_pdf_save(window: WebviewWindow, ticket: u32) -> Result<serde_json::Value> {
     check_window(&window, "main")?;
     let app = window.app_handle().clone();
     let state = app.state::<Runtime>();
@@ -579,11 +579,9 @@ pub async fn run_sign_pdf_save(window: WebviewWindow, ticket: u32) -> Result<Str
             &operation.control,
             |_| {},
         );
-        if let Ok(path) = &result {
-            core.record_output(path);
-        }
+        let publication_id = result.as_ref().ok().and_then(|path| core.record_output(path));
         operation.control.cleanup();
-        result
+        result.map(|path| serde_json::json!({"destination":path.to_string_lossy(),"publicationId":publication_id}))
     })
     .await
     .map_err(|_| "Could not finish the PDF export.".into())
@@ -593,7 +591,7 @@ pub async fn run_sign_pdf_save(window: WebviewWindow, ticket: u32) -> Result<Str
     }
     *state.export.lock().unwrap() = Export::Idle;
     announce(&app);
-    result.map(|path| path.to_string_lossy().into_owned())
+    result
 }
 
 #[tauri::command]

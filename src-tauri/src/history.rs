@@ -23,6 +23,8 @@ pub struct Record {
     pub output: Option<String>,
     #[serde(default)]
     pub published_files: Vec<PublishedFile>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub output_deleted: bool,
     pub failure: Option<String>,
     pub category: String,
     #[serde(default, skip_serializing_if="Option::is_none")]
@@ -50,7 +52,7 @@ impl SavedDiagnostics {
         (!self.items.is_empty()).then_some(self)
     }
 }
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct PublishedFile {
     pub path: String,
@@ -323,6 +325,13 @@ impl Store {
             }
             Change::Thumbnail {id,thumbnail} => {if let Some(record)=next.records.iter_mut().find(|r|r.id==id){record.thumbnail=thumbnail;}},
             Change::Remove { id } => next.records.retain(|r| r.id != id),
+            Change::OutputDeleted { id } => {
+                if let Some(record) = next.records.iter_mut().find(|r| r.id == id) {
+                    record.output_deleted = true;
+                    record.published_files.clear();
+                    record.thumbnail = None;
+                }
+            }
             Change::Clear => next.records.clear(),
             Change::Enabled { enabled } => next.enabled = enabled,
         }
@@ -364,6 +373,8 @@ pub enum Change {
     Thumbnail {id:String,thumbnail:Option<ThumbnailReference>},
     Append { record: Record },
     Remove { id: String },
+    #[serde(skip_deserializing)]
+    OutputDeleted { id: String },
     Clear,
     Enabled { enabled: bool },
 }
@@ -382,10 +393,12 @@ pub async fn history_change(
     state: tauri::State<'_, Runtime>,
     core: tauri::State<'_, crate::conversion::Runtime>,
     mut change: Change,
+    publication_id: Option<u64>,
 ) -> Result<Saved> {
     if matches!(change,Change::Thumbnail{..}) {return Err("Thumbnail references are native-owned".into());}
     if let Change::Append { record } = &mut change {
         record.published_files.clear();
+        record.output_deleted = false;
         record.thumbnail=None;
         if record.status == "completed"
             && record
@@ -399,7 +412,9 @@ pub async fn history_change(
     if let Change::Append { record } = &mut change {
         if record.status == "completed" {
             if let Some(output) = &record.output {
-                record.published_files = core.core.published_files(Path::new(output));
+                record.published_files = core.core.publication(Path::new(output))
+                    .filter(|(id, _)| Some(*id) == publication_id)
+                    .map(|(_, files)| files).unwrap_or_default();
                 if let Some(file) = record.published_files.first() {
                     let ext = Path::new(&file.path)
                         .extension()
@@ -407,7 +422,7 @@ pub async fn history_change(
                         .to_string_lossy()
                         .to_lowercase();
                     record.category = match ext.as_str() {
-                        "png" | "jpg" | "jpeg" | "webp" | "gif" | "bmp" | "tiff" => "image",
+                        "png" | "jpg" | "jpeg" | "webp" | "gif" | "bmp" | "tiff" | "ico" => "image",
                         "mp4" | "mkv" | "webm" | "mov" => "video",
                         "mp3" | "wav" | "flac" | "ogg" | "opus" | "m4a" => "audio",
                         _ => "document",
@@ -434,7 +449,7 @@ pub fn history_open(
         saved
             .records
             .iter()
-            .find(|r| r.id == id && r.status == "completed")
+            .find(|r| r.id == id && r.status == "completed" && !r.output_deleted)
             .and_then(|r| r.output.clone())
             .ok_or("This History output is unavailable.")?
     };
@@ -462,6 +477,7 @@ mod tests {
             source: "tone.wav".into(),
             output: Some(r"C:\fixture.flac".into()),
             published_files: vec![],
+            output_deleted: false,
             failure: Some("https://media.test/item?signature=private Cookie: password".into()),
             category: "audio".into(),
             thumbnail: None,
@@ -681,15 +697,37 @@ fn output_exists(path: &Path) -> Result<bool> {
 fn recycle_outputs(
     record: &Record,
     saved: &Saved,
+    recycle: impl FnMut(&Path) -> Result<()>,
+) -> Result<()> {
+    if record.status != "completed" || record.output_deleted {
+        return Err("No verified output is available. You can remove the job from the list.".into());
+    }
+    recycle_files(&record.published_files, saved, Some(&record.id), recycle)
+}
+
+fn verify_published_file(file: &PublishedFile) -> Result<bool> {
+    let path = Path::new(&file.path);
+    if !output_exists(path)? { return Ok(false); }
+    let current = checked_file(path)?;
+    if file.identity.is_empty() || current != *file {
+        return Err("An output has changed since publication. Record retained.".into());
+    }
+    Ok(true)
+}
+
+fn recycle_files(
+    files: &[PublishedFile],
+    saved: &Saved,
+    own_record: Option<&str>,
     mut recycle: impl FnMut(&Path) -> Result<()>,
 ) -> Result<()> {
-    if record.status != "completed" || record.published_files.is_empty() {
-        return Err("No native publication manifest; remove history only.".into());
+    if files.is_empty() {
+        return Err("No verified output is available. You can remove the job from the list.".into());
     }
-    for file in &record.published_files {
+    for file in files {
         let path = Path::new(&file.path);
         if saved.records.iter().any(|r| {
-            r.id != record.id
+            Some(r.id.as_str()) != own_record && !r.output_deleted
                 && (r
                     .output
                     .as_deref()
@@ -701,31 +739,14 @@ fn recycle_outputs(
         }) {
             return Err("An output is referenced by another History record.".into());
         }
-        if !output_exists(path)? {
-            continue;
-        }
-        let current = checked_file(path)?;
-        if current.size != file.size
-            || current.modified != file.modified
-            || file.identity.is_empty()
-            || current.identity != file.identity
-        {
-            return Err("An output has changed since publication. History retained.".into());
-        }
+        verify_published_file(file)?;
     }
     let mut recycled = 0;
-    for file in &record.published_files {
+    for file in files {
         let path = Path::new(&file.path);
         let result = (|| -> Result<bool> {
-            if !output_exists(path)? {
+            if !verify_published_file(file)? {
                 return Ok(false);
-            }
-            let current = checked_file(path)?;
-            if current.identity != file.identity
-                || current.size != file.size
-                || current.modified != file.modified
-            {
-                return Err("Output changed since publication".into());
             }
             recycle(path)?;
             Ok(true)
@@ -733,13 +754,13 @@ fn recycle_outputs(
         match result {
             Ok(true)=>recycled+=1,
             Ok(false)=>{},
-            Err(error)=>return Err(format!("Could not recycle {}: {}. {} earlier output(s) were recycled; History record retained.",path.file_name().unwrap_or_default().to_string_lossy(),error,recycled)),
+            Err(error)=>return Err(format!("Could not recycle {}: {}. {} earlier output(s) were recycled; record retained.",path.file_name().unwrap_or_default().to_string_lossy(),error,recycled)),
         }
     }
     Ok(())
 }
 #[tauri::command]
-pub async fn history_delete(app: tauri::AppHandle, id: String) -> Result<Saved> {
+pub async fn history_delete(app: tauri::AppHandle, id: String) -> Result<Option<u64>> {
     // Serialize with record mutations and duplicate removals throughout the operation.
     let location = location(&app)?;
     let handle = app.clone();
@@ -749,13 +770,95 @@ pub async fn history_delete(app: tauri::AppHandle, id: String) -> Result<Saved> 
  if record.status!="completed"||record.published_files.is_empty(){return Err("This older record has no verified file manifest. Remove history only; files were not deleted.".into());}
  for file in &record.published_files {if handle.state::<crate::conversion::Runtime>().core.selected_input(Path::new(&file.path)){return Err("An output is selected as an input in this session. Record retained.".into());}}
  if let Err(error)=recycle_outputs(record,&saved,crate::history_shell::recycle){drop(store);schedule_previews(&handle);return Err(error);}
- let saved=store.change(&location,Change::Remove{id})?;drop(store);schedule_previews(&handle);Ok(saved)
+ let core=&handle.state::<crate::conversion::Runtime>().core;
+ let publication=record.output.as_ref().and_then(|path|core.publication(Path::new(path))
+     .filter(|(_, files)| *files==record.published_files).map(|(id, _)|(PathBuf::from(path),id)));
+ store.change(&location,Change::Remove{id})?;
+ if let Some((path,id))=&publication { core.forget_publication(path,*id); }
+ drop(store);schedule_previews(&handle);Ok(publication.map(|(_,id)|id))
  }).await.map_err(|e|e.to_string())?
+}
+
+fn queue_publication(core: &crate::conversion::Core, output: &Path, publication_id: u64) -> Result<Vec<PublishedFile>> {
+    core.publication(output).filter(|(id, _)| *id == publication_id).map(|(_, files)| files)
+        .ok_or_else(|| "This job has no verified output available. You can remove it from the list.".into())
+}
+
+fn removal_paths(files: &[PublishedFile]) -> Result<Vec<String>> {
+    let mut existing = false;
+    for file in files { existing |= verify_published_file(file)?; }
+    Ok(if existing { files.iter().map(|file| file.path.clone()).collect() } else { vec![] })
+}
+
+#[tauri::command]
+pub async fn history_removal_paths(app: tauri::AppHandle, id: String) -> Result<Vec<String>> {
+    let path = location(&app)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<Runtime>();
+        let files = state.0.lock().unwrap().load(&path)?.records.iter()
+            .find(|record| record.id == id && record.status == "completed" && !record.output_deleted)
+            .map(|record| record.published_files.clone()).unwrap_or_default();
+        removal_paths(&files)
+    }).await.map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+pub async fn queue_removal_paths(app: tauri::AppHandle, output: String, publication_id: u64) -> Result<Vec<String>> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let core = &app.state::<crate::conversion::Runtime>().core;
+        let files = queue_publication(core, Path::new(&output), publication_id)?;
+        removal_paths(&files)
+    }).await.map_err(|error| error.to_string())?
+}
+
+fn recycle_queue_output(
+    store: &mut Store, location: &Path, core: &crate::conversion::Core,
+    output: &Path, publication_id: u64, attempt_id: Option<&str>,
+    recycle: impl FnMut(&Path) -> Result<()>,
+) -> Result<()> {
+    let files = queue_publication(core, output, publication_id)?;
+    let saved = store.load(location)?;
+    let own_record = saved.records.iter().find(|record| {
+        Some(record.id.as_str()) == attempt_id && record.published_files == files
+            && record.output.as_deref().is_some_and(|path| same_output(Path::new(path), output))
+    }).map(|record| record.id.clone());
+    if files.iter().any(|file| core.selected_input(Path::new(&file.path))) {
+        return Err("An output is selected as an input in this session. Record retained.".into());
+    }
+    recycle_files(&files, saved, own_record.as_deref(), recycle)?;
+    if let Some(id) = own_record { store.change(location, Change::OutputDeleted { id })?; }
+    core.forget_publication(output, publication_id);
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn queue_delete_output(app: tauri::AppHandle, output: String, publication_id: u64, attempt_id: Option<String>) -> Result<()> {
+    let location = location(&app)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let history = app.state::<Runtime>();
+        let core = &app.state::<crate::conversion::Runtime>().core;
+        let result = recycle_queue_output(&mut history.0.lock().unwrap(), &location, core,
+            Path::new(&output), publication_id, attempt_id.as_deref(), crate::history_shell::recycle);
+        schedule_previews(&app);
+        result
+    }).await.map_err(|error| error.to_string())?
 }
 
 #[cfg(test)]
 mod removal_tests {
     use super::*;
+
+    #[test]
+    fn canonical_windows_output_has_a_publication_manifest() {
+        let (dir, _, _) = fixture();
+        let output = dir.path().join("one.png").canonicalize().unwrap();
+        assert!(output.exists(), "Open output can resolve the exact target");
+        let core = crate::conversion::Core::default();
+        let id = core.record_output(&output).unwrap();
+        assert!(core.owned_output(&output));
+        let manifest = queue_publication(&core, &output, id).unwrap();
+        assert_eq!(removal_paths(&manifest).unwrap(), vec![output.to_string_lossy()]);
+    }
     fn fixture() -> (tempfile::TempDir, Record, Saved) {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("target/history-removal-fixtures");
         std::fs::create_dir_all(&root).unwrap();
@@ -780,6 +883,7 @@ mod removal_tests {
             category: "image".into(),
             thumbnail: None,
             published_files: files,
+            output_deleted: false,
         };
         let mut saved = Saved::default();
         saved.records.push(r.clone());
@@ -851,6 +955,54 @@ mod removal_tests {
         r.published_files.clear();
         assert!(recycle_outputs(&r, &saved, |_| panic!("legacy output must not recycle")).is_err());
     }
+
+    #[test]
+    fn queue_recycling_uses_its_own_receipt_even_with_history_off() {
+        let (dir, _, _) = fixture();
+        let output = dir.path().join("one.png");
+        let location = dir.path().join("history-v1.json");
+        let core = crate::conversion::Core::default();
+        let old_id = core.record_output(&output).unwrap();
+        std::fs::rename(&output, dir.path().join("old.png")).unwrap();
+        std::fs::write(&output, b"new publication").unwrap();
+        let id = core.record_output(&output).unwrap();
+        let mut store = Store::default();
+        store.change(&location, Change::Enabled { enabled: false }).unwrap();
+        assert!(recycle_queue_output(&mut store, &location, &core, &output, old_id, None,
+            |_| panic!("An older Queue job must not recycle a newer output")).is_err());
+        let error = recycle_queue_output(&mut store, &location, &core, &output, id, None,
+            |_| Err("Mock locked output".into())).unwrap_err();
+        assert!(error.contains("Mock locked output") && error.contains("record retained"));
+        assert!(output.exists());
+        assert!(core.publication(&output).is_some());
+        recycle_queue_output(&mut store, &location, &core, &output, id, None,
+            |path| std::fs::rename(path, dir.path().join("mock-recycled.png")).map_err(|err| err.to_string())).unwrap();
+        assert!(!output.exists());
+        assert!(!core.owned_output(&output));
+        assert!(store.load(&location).unwrap().records.is_empty());
+    }
+
+    #[test]
+    fn queue_recycling_marks_only_its_matching_history_destination_deleted() {
+        let (dir, mut record, _) = fixture();
+        let output = dir.path().join("one.png");
+        let location = dir.path().join("history-v1.json");
+        let core = crate::conversion::Core::default();
+        let id = core.record_output(&output).unwrap();
+        record.output = Some(output.to_string_lossy().into_owned());
+        record.published_files = core.publication(&output).unwrap().1;
+        let mut store = Store::default();
+        store.change(&location, Change::Append { record: record.clone() }).unwrap();
+        assert!(recycle_queue_output(&mut store, &location, &core, &output, id, Some("another-attempt"),
+            |_| panic!("An unrelated History reference still protects the output")).is_err());
+        recycle_queue_output(&mut store, &location, &core, &output, id, Some(&record.id),
+            |path| std::fs::rename(path, dir.path().join("mock-recycled.png")).map_err(|err| err.to_string())).unwrap();
+        let mut reloaded = Store::default();
+        let history = &reloaded.load(&location).unwrap().records[0];
+        assert!(history.output_deleted);
+        assert_eq!(history.output, record.output);
+        assert!(history.published_files.is_empty());
+    }
     #[test]
     fn publication_manifest_rejects_external_and_directory_targets() {
         let (d, mut r, _) = fixture();
@@ -919,7 +1071,7 @@ fn write_preview(root:&Path,key:&str,image:crate::preview::Thumbnail)->Result<()
     cache_op(root,crate::history_cache::Change::Put{row})?;Ok(())
 }
 fn permits_output_preview(record: &Record) -> bool {
-    record.status == "completed" && record.task != "Sign PDF"
+    record.status == "completed" && !record.output_deleted && record.task != "Sign PDF"
 }
 
 fn fast_preview(app:&tauri::AppHandle,id:&str)->Option<crate::preview::Thumbnail>{
@@ -1042,7 +1194,7 @@ mod thumbnail_tests {
         let root=Path::new(env!("CARGO_MANIFEST_DIR")).join("target/history-persistence-fixtures");std::fs::create_dir_all(&root).unwrap();
         let dir=tempfile::tempdir_in(root).unwrap();let history=dir.path().join("history-v1.json");let cache=dir.path().join("history-thumbnails-v1");
         let output=dir.path().join("Published 王's image.png");image::RgbaImage::from_pixel(640,360,image::Rgba([30,70,100,255])).save(&output).unwrap();
-        let record=Record{id:"persistent-job".into(),task:"Converter".into(),title:"Generated fixture".into(),diagnostics:None,status:"completed".into(),started_at:1,finished_at:2,summary:"PNG".into(),source:"source.png".into(),output:Some(output.to_string_lossy().into()),published_files:publication_files(&output),failure:None,category:"image".into(),thumbnail:None};
+        let record=Record{id:"persistent-job".into(),task:"Converter".into(),title:"Generated fixture".into(),diagnostics:None,status:"completed".into(),started_at:1,finished_at:2,summary:"PNG".into(),source:"source.png".into(),output:Some(output.to_string_lossy().into()),published_files:publication_files(&output),output_deleted:false,failure:None,category:"image".into(),thumbnail:None};
         Store::default().change(&history,Change::Append{record}).unwrap();(dir,history,cache)
     }
     fn run(history:&Path,cache:&Path,generate:&mut impl FnMut(&Path)->Result<crate::preview::Thumbnail>,probe:&mut impl FnMut(&Path)->OutputState)->Result<crate::preview::Thumbnail>{

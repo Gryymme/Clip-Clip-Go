@@ -1,6 +1,6 @@
 import {trackNavigationHighlight} from './navigationHighlight';
 import {useLayoutEffect,useRef,type ReactNode} from 'react';
-import { pages, type PageName } from '../navigation';
+import { isFeaturePage, pages, type PageName } from '../navigation';
 import Icon from './Icon';
 import WindowHeader from './WindowHeader';
 import BrandMark from './BrandMark';
@@ -31,6 +31,7 @@ export default function AppShell({ activePage, onNavigate, children }: { activeP
     return trackNavigationHighlight(nav,bar);
   },[]);
   useLayoutEffect(()=>{window.dispatchEvent(new Event('clipclipgo:shell-ready'));},[]);
+  const description = isFeaturePage(activePage) ? pages.find(page => page.name === activePage)?.description : undefined;
   return <div className="app-shell">
     <a className="skip-link" href="#main-content">Skip to content</a>
     <WindowHeader />
@@ -45,7 +46,7 @@ export default function AppShell({ activePage, onNavigate, children }: { activeP
       <footer className="sidebar-footer"><p className="brand-attribution">GRYYMME © {new Date().getFullYear()}</p></footer>
     </aside>
     <div className="main-viewport"><main ref={scrollport} id="main-content" tabIndex={-1} aria-label={activePage}>
-      <div className="workspace"><header className="page-header"><h1>{activePage}</h1></header><div ref={content} className="page-content">{children}</div></div>
+      <div className="workspace"><header className="page-header"><h1>{activePage}</h1>{description&&<p className="field-help">{description}</p>}</header><div ref={content} className="page-content">{children}</div></div>
     </main></div>
   </div>;
 }

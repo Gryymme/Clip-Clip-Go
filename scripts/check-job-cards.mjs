@@ -26,6 +26,17 @@ try{
  const expanded=`${card}.querySelector('.history-disclosure').getAttribute('aria-expanded')`;
  const toggle=`${card}.querySelector('.history-disclosure').click()`;
  const preview=`(()=>{const c=${card}.getBoundingClientRect(),r=${card}.querySelector('.file-preview').getBoundingClientRect();return [r.left-c.left,r.top-c.top,r.width,r.height]})()`;
+ const thumbnailOffset=target=>`(()=>{const row=${target}.querySelector('.job-card-summary').getBoundingClientRect(),thumb=${target}.querySelector('.file-preview').getBoundingClientRect();return Math.round((thumb.top+thumb.bottom-row.top-row.bottom)*5)/10;})()`;
+ const statusInset=target=>`(()=>{const card=${target},status=card.querySelector('.queue-state'),button=card.querySelector('.history-disclosure');return button.getBoundingClientRect().right-status.getBoundingClientRect().right;})()`;
+ const textEdge=selector=>`(()=>{const el=document.querySelector('${selector}');return el.getBoundingClientRect().left+parseFloat(getComputedStyle(el).paddingLeft);})()`;
+ const choose=async (selector,value)=>{
+  await run(`(()=>{const select=document.querySelector(${JSON.stringify(selector)});select.value=${JSON.stringify(value)};select.dispatchEvent(new Event('change',{bubbles:true}));})()`);
+  await until(`document.querySelector(${JSON.stringify(selector)}).value===${JSON.stringify(value)}`);
+ };
+ const formEdges=(section,reference)=>`(()=>{const scope=document.querySelector('${section}'),ref=document.querySelector('${reference}');
+  const left=el=>{const css=getComputedStyle(el);return el.getBoundingClientRect().left+parseFloat(css.paddingLeft)+parseFloat(css.borderLeftWidth);};
+  const edge=left(ref),rows=[...scope.querySelectorAll(':scope > p:not(.sr-only), :scope > details > summary, .disclosure-panel p, .disclosure-panel dt, .disclosure-panel dd, .custom-page-size > p, .option-field > p:not(.sr-only), .option-field label, .custom-page-size > div:first-child > label')];
+  return rows.filter(row=>row.checkVisibility()&&row.textContent.trim()).every(row=>Math.abs(left(row)-edge)<0.1);})()`;
  await cdp('Emulation.setFocusEmulationEnabled',{enabled:true},sessionId);
  await cdp('Emulation.setDeviceMetricsOverride',{width:1000,height:800,deviceScaleFactor:1,mobile:false},sessionId);
  await cdp('Runtime.enable',{},sessionId);
@@ -33,10 +44,25 @@ try{
  assert.equal(await run("document.querySelector('.job-card h3').textContent"),'Secret Cookie recipe final.webm');
  assert.equal(await run("[...document.querySelectorAll('.history-disclosure')].every(b=>b.getAttribute('aria-expanded')==='false')"),true);
  const collapsed=await run(preview);assert.deepEqual(collapsed.slice(2),[88,80]);
- assert.equal(await run(`(()=>{const row=${card}.querySelector('.job-card-summary').getBoundingClientRect(),p=${card}.querySelector('.file-preview').getBoundingClientRect();return p.top-row.top})()`),0);
+ assert.equal(await run(thumbnailOffset(card)),-2);
+ assert.equal(await run(statusInset(card)),2);
  assert.equal(await run(`${card}.querySelector('.queue-destination').checkVisibility()`),false);
  await shot('history-collapsed');await run(toggle);await wait();assert.deepEqual(await run(preview),collapsed,'thumbnail moved on expansion');
  assert.equal(await run(expanded),'true');await shot('history-expanded');
+ const wrapped="document.querySelectorAll('.job-card')[1]";
+ assert.ok(await run(`(()=>{const range=document.createRange();range.selectNodeContents(${wrapped}.querySelector('h3'));return range.getClientRects().length>1;})()`));
+ assert.equal(await run(thumbnailOffset(wrapped)),-2);
+ assert.equal(await run(statusInset(wrapped)),2);
+ const wrappedPreview=preview.replace(card,wrapped);
+ const wrappedPosition=await run(wrappedPreview);
+ await run(`${wrapped}.querySelector('.history-disclosure').click()`);await wait();
+ assert.deepEqual(await run(wrappedPreview),wrappedPosition);
+ await run(`${wrapped}.querySelector('.history-disclosure').click()`);await wait();
+ assert.ok(await run(`(()=>{const card=${card},source=getComputedStyle(card.querySelector('.queue-source')),output=getComputedStyle(card.querySelector('.queue-destination'));
+  return ['fontSize','fontWeight','fontFamily','color','lineHeight'].every(key=>source[key]===output[key]);})()`));
+ assert.ok(await run(`(()=>{const select=document.querySelector('.history-filters select'),label=select.labels[0].firstElementChild;
+  const inset=label.getBoundingClientRect().left+parseFloat(getComputedStyle(label).paddingInlineStart)-select.getBoundingClientRect().left;
+  return inset>=1&&inset<=3;})()`));
  assert.equal(await run(`${card}.querySelector('.download-diagnostics').open`),false);
  await run(`${card}.querySelector('.download-diagnostics summary').click()`);await wait();assert.equal(await run(expanded),'true');assert.deepEqual(await run(preview),collapsed);
  assert.ok(await run(`${card}.querySelector('.job-source-details .queue-source').checkVisibility()`));
@@ -51,7 +77,8 @@ try{
  await run(`${card}.querySelector('[aria-label="Remove from History"]').click()`);
  await until("document.querySelector('dialog[open]')");
  assert.ok(await run("document.querySelector('.removal-dialog-footer button:last-child').disabled"));
- await run("document.querySelector('dialog button[title=\"Remove from the list\"]').click()");
+ assert.deepEqual(await run("[...document.querySelectorAll('.removal-dialog-footer button')].map(button=>button.textContent)"),['Remove from list','Delete file']);
+ await run("document.querySelector('.removal-dialog-footer button:first-child').click()");
  await until("!document.querySelector('dialog[open]')");
  assert.deepEqual(await run("fixture.calls.findLast(call=>call.cmd==='history_change').args.change"),{action:'remove',id:'complete'});
  assert.equal(await run("fixture.calls.some(call=>call.cmd==='history_delete')"),false);
@@ -68,6 +95,8 @@ try{
  await run("fixture.view('Queue')");await until("document.querySelector('h1').textContent==='Queue'");
  assert.equal(await run("[...document.querySelectorAll('.history-disclosure')].every(b=>b.getAttribute('aria-expanded')==='false')"),true);
  const qPosition=await run(preview);assert.equal(await run(`${card}.querySelector('progress').value`),25);
+ assert.equal(await run(thumbnailOffset(card)),-2);
+ for(const status of ['completed','failed'])assert.equal(await run(statusInset(`document.querySelector('.queue-state[data-status=${status}]').closest('.job-card')`)),2);
  assert.equal(await run(`${card}.querySelector('.job-card-details').hidden`),true);assert.ok(await run(`${card}.querySelector('.job-card-summary').textContent.includes('Downloading selected source')`));
  await run(toggle);await wait();assert.deepEqual(await run(preview),qPosition);
  await run(`window.originalCard=${card};fixture.update()`);await until(`${card}.querySelector('progress').value===73`);
@@ -147,14 +176,33 @@ try{
      select.getBoundingClientRect().top-heading.getBoundingClientRect().bottom===parseFloat(getComputedStyle(heading).marginBottom)&&
      parseFloat(getComputedStyle(heading).marginBottom)>0&&details.nextElementSibling===formats&&
      details.querySelector('summary').textContent==='Conversion details'&&formats.querySelector('summary').textContent==='Supported formats';})()`));
+   assert.equal(await run(textEdge('.supported-formats summary')),await run(textEdge('#output-heading')));
    await run("document.querySelectorAll('.output-section summary').forEach(summary=>summary.click())");await wait();
    assert.ok(await run("[...document.querySelectorAll('.output-section details')].every(details=>details.open)"));
   }
   if(tool==='Images to PDF'){
+   const alignedSelectors=['#pdf-options-heading','#image-page-defaults','[aria-labelledby="pdf-options-heading"] summary'];
+   for(const value of ['letter','legal','image','custom','a4']){
+    await choose('#pdf-page-size',value);
+    const edge=await run(textEdge('label[for="pdf-page-size"]'));
+    for(const selector of alignedSelectors)assert.equal(await run(textEdge(selector)),edge);
+    assert.equal(await run(textEdge('#pdf-page-size')+"-parseFloat(getComputedStyle(document.querySelector('#pdf-page-size')).paddingLeft)"),edge-2);
+    if(value==='custom'){
+     for(const unit of ['in','cm','px']){
+      await choose('#custom-unit',unit);
+      assert.ok(await run(`['width','height','unit'${unit==='px'?",'dpi'":''}].every(id=>{
+       const field=document.getElementById('custom-'+id), label=field.labels[0];
+       return Math.abs(label.getBoundingClientRect().left+parseFloat(getComputedStyle(label).paddingLeft)-field.getBoundingClientRect().left-2)<0.1;})`),unit);
+     }
+     await run('setInvalidCustomWidth()');await until("document.querySelector('#custom-width-error')");
+     assert.equal(await run(textEdge('#custom-width-error')+"+parseFloat(getComputedStyle(document.querySelector('#custom-width-error')).borderLeftWidth)"),edge);
+    }
+   }
    await run("document.querySelector('.file-settings-section summary').click()");
    await wait();
    const tall=await run(measureHeader);
    assert.ok(tall.height>wide.height&&tall.offset===wide.offset&&tall.centered,JSON.stringify({wide,tall}));
+   assert.ok(await run(formEdges('[aria-labelledby="pdf-options-heading"]','label[for="pdf-page-size"]')));
   }
   await cdp('Emulation.setDeviceMetricsOverride',{width:320,height:800,deviceScaleFactor:1,mobile:false},sessionId);
   await run("document.documentElement.style.fontSize='200%'");
@@ -172,25 +220,204 @@ try{
    await until("document.querySelector('.image-pdf-list li:first-child h3').textContent.startsWith('最終版')");
   }
  }
- await run("showFeatureResult('completed')");
+ await run("fixture.view('Converter')");await until("document.querySelector('h1').textContent==='Converter'");
+ await cdp('Emulation.setDeviceMetricsOverride',{width:1100,height:800,deviceScaleFactor:1,mobile:false},sessionId);
+ await run("document.documentElement.style.fontSize='100%'");
+ for(const [format,hasText] of [['png',true],['txt',true],['md',true],['html',true],['mp4',true],['mp3',true],['pdf',true],['pdf',false]]){
+  await run(`selectConverterInput('${format}',${hasText})`);
+  await until(`document.querySelector('.file-container h2').textContent.endsWith('.${format}')`);
+  const options=await run("[...document.querySelector('#output-format').options].filter(o=>!o.disabled).map(o=>o.value)");
+  assert.ok(options.length>0,format);
+  for(const option of options){
+   await choose('#output-format',option);
+   await run("document.querySelectorAll('.output-section details:not([open]) summary').forEach(summary=>summary.click())");
+   assert.ok(await run(formEdges('.output-section','#output-heading')),`${format} to ${option}`);
+  }
+ }
+ await run("fixture.view('Merge PDF')");await until("document.querySelector('h1').textContent==='Merge PDF'");
+ await run("showFeatureResult('completed','Merge PDF',operationKey)");
  await until("document.querySelector('.feature-result h3')?.textContent==='Ordered report.pdf'");
  const resultCard="document.querySelector('.feature-result .job-card')";
+ assert.equal(await run("document.querySelector('.feature-result h2').textContent"),'Merged PDF');
+ assert.equal(await run("document.querySelector('.feature-result').nextElementSibling.className"),'converter');
+ await until("document.querySelector('.file-container .button-primary').textContent==='Merge PDF again'");
+ await run("window.originalOperation=operationKey;document.querySelector('.image-pdf-list li:first-child button:nth-child(2)').click()");
+ await until("document.querySelector('.file-container .button-primary').textContent==='Merge PDF'");
+ await run("showFeatureResult('completed','Merge PDF',originalOperation)");
+ assert.equal(await run("document.querySelector('.file-container .button-primary').textContent"),'Merge PDF');
  assert.ok(await run(`${resultCard}.querySelector('.job-card-details').hidden`));
  await run("showFeatureResult('failed')");
  await until(`${resultCard}.querySelector('[role=alert]')?.textContent==='Choose a different destination.'`);
+ assert.equal(await run("document.querySelector('.feature-result h2').textContent"),'PDF merge failed');
  assert.equal(await run("document.querySelectorAll('.feature-result .job-card').length"),1);
- for(const [tool,settings] of [['Converter','#output-format'],['Images to PDF','#pdf-page-size'],['Merge PDF','#merge-files-heading']]){
+ for(const [tool,settings,primary,chooser] of [['Converter','#output-format','Convert file','Choose file'],['Images to PDF','#pdf-page-size','Create PDF','Choose images'],['Merge PDF','#merge-files-heading','Merge PDF','Choose PDFs']]){
   await run(`fixture.view(${JSON.stringify(tool)})`);
   await until("document.querySelector('h1').textContent==="+JSON.stringify(tool));
   await run("setFileCount(0)");
   await until("!document.querySelector('.file-summary-footer')");
+  const actionLabels="[...document.querySelectorAll('.file-summary-actions > button')].map(button=>button.textContent)";
+  assert.deepEqual(await run(actionLabels),[chooser],tool);
+  if(tool==='Merge PDF')assert.ok(await run("!document.querySelector('#merge-options-heading')"));
   await run("setFileCount(1)");
   await until(`Boolean(document.querySelector(${JSON.stringify(settings)}))&&Boolean(document.querySelector('.file-summary-footer'))`);
+  assert.equal((await run(actionLabels))[0],primary);
+  assert.equal(await run("document.querySelector('.file-summary-actions .button-primary').disabled"),tool==='Merge PDF');
+  if(tool==='Merge PDF')assert.ok(await run("Boolean(document.querySelector('.file-container .file-summary-footer #merge-options-heading'))"));
   await run("document.querySelector('.file-container button.button-icon').click()");
   await until("!document.querySelector('.file-summary-footer')");
+  assert.deepEqual(await run(actionLabels),[chooser],tool);
   assert.ok(await run("document.querySelector('.file-container h2').textContent.startsWith('Choose or drop')"),tool);
   if(tool==='Merge PDF')assert.equal(await run(`${resultCard}.querySelector('[role=alert]').textContent`),'Choose a different destination.');
  }
+ for(const [tool,button,heading,select,changed] of [
+  ['Converter','Convert file','Converted file','#output-format','webp'],
+  ['Images to PDF','Create PDF','Created PDF','#pdf-page-size','letter'],
+ ]){
+  await run(`fixture.view(${JSON.stringify(tool)})`);
+  await until("document.querySelector('h1').textContent==="+JSON.stringify(tool));
+  assert.ok(await run("!document.querySelector('.feature-result')"));
+  await run(`showFeatureResult('completed',${JSON.stringify(tool)},operationKey)`);
+  await until("document.querySelector('.file-container .button-primary').textContent==="+JSON.stringify(button+' again'));
+  assert.equal(await run("document.querySelector('.feature-result h2').textContent"),heading);
+  await run(`(()=>{const select=document.querySelector(${JSON.stringify(select)});select.value=${JSON.stringify(changed)};select.dispatchEvent(new Event('change',{bubbles:true}));})()`);
+  await until("document.querySelector('.file-container .button-primary').textContent==="+JSON.stringify(button));
+ }
+ await run("fixture.view('Sign PDF')");
+ await until("document.querySelector('h1').textContent==='Sign PDF'");
+ await run("showFeatureResult('completed','Sign PDF',operationKey)");
+ assert.equal(await run("document.querySelector('.file-container .button-primary').textContent"),'Save');
+ await run("setStaged(false)");
+ await until("document.querySelector('.file-container .button-primary').textContent==='Sign PDF again'");
+ assert.equal(await run("document.querySelector('.feature-result h2').textContent"),'Signed PDF');
+ await run("setStaged(true)");
+ await until("document.querySelector('.file-container .button-primary').textContent==='Save'");
+ await run("fixture.view('Merge PDF')");
+ await until("document.querySelector('h1').textContent==='Merge PDF'");
+ await run("window.activeId=runFeatureJob('Merge PDF','active plan.pdf')");
+ await until("document.querySelector('.feature-active h3')?.textContent==='active plan.pdf'");
+ const activeCard="document.querySelector('.feature-active .job-card')";
+ const progress=`${activeCard}.querySelector('[role=progressbar]')`;
+ const aligned=`(()=>{const card=${resultCard}.getBoundingClientRect(),input=document.querySelector('.file-container').getBoundingClientRect();
+  const cardStyle=getComputedStyle(${resultCard}),inputStyle=getComputedStyle(document.querySelector('.file-container'));
+  return Math.abs(card.left-input.left)<1&&Math.abs(card.right-input.right)<1&&card.bottom<input.top&&
+    cardStyle.paddingLeft===inputStyle.paddingLeft&&cardStyle.paddingRight===inputStyle.paddingRight;})()`;
+ for(const [width,theme] of [[320,'light'],[1100,'dark']]){
+  await cdp('Emulation.setDeviceMetricsOverride',{width,height:800,deviceScaleFactor:1,mobile:false},sessionId);
+  await run(`document.documentElement.dataset.theme='${theme}'`);
+  assert.ok(await run(aligned),theme);
+  assert.equal(await run(thumbnailOffset(activeCard)),-2);
+  assert.ok(await run('document.querySelector("main").scrollWidth<=document.querySelector("main").clientWidth+1'),theme);
+  await shot(`feature-active-${theme}`);
+ }
+ assert.equal(await run(`${activeCard}.querySelector('.queue-state,.history-disclosure')`),null);
+ assert.deepEqual(await run(`[...${activeCard}.querySelectorAll('button')].map(button=>button.textContent)`),['Open output','Open folder','Cancel']);
+ assert.equal(await run(`${activeCard}.querySelector('button:first-child').disabled`),true);
+ await until(`!${activeCard}.querySelector('button:nth-child(2)').disabled`);
+ await run(String.raw`featureWork.update({stage:'Preparing stages',percent:null,destination:'C:\\Staging\\temporary.pdf'})`);
+ await run(`${activeCard}.querySelector('button:nth-child(2)').click()`);
+ await until("fixture.calls.some(call=>call.cmd==='queue_destination_folder'&&call.args.open)");
+ assert.deepEqual(await run("fixture.calls.findLast(call=>call.cmd==='queue_destination_folder'&&call.args.open).args"),{path:'C:\\Fixture\\active plan.pdf',open:true});
+ assert.equal(await run(`${progress}.hasAttribute('aria-valuenow')`),false);
+ const visual=`parseFloat(${progress}.firstElementChild.style.transform.slice(7))`;
+ const firstVisual=await run(visual);
+ await until(`${visual}>${firstVisual}`);
+ await cdp('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-motion',value:'reduce'}]},sessionId);
+ await wait(300);const still=await run(visual);await wait(500);assert.equal(await run(visual),still);
+ assert.equal(await run(`getComputedStyle(${progress}.firstElementChild).transitionDuration`),'0s');
+ await run(String.raw`featureWork.update({stage:'Merging pages',percent:55,destination:'C:\\Fixture\\active plan.pdf'})`);
+ await until(`${progress}.getAttribute('aria-valuenow')==='55'`);
+ assert.ok(await run(`${progress}.nextElementSibling.matches('.queue-actions')`));
+ assert.ok(await run(`!${activeCard}.textContent.includes('Merging pages')`));
+ await cdp('Emulation.setEmulatedMedia',{features:[]},sessionId);
+ await run("featureWork.complete()");
+ await until("document.querySelector('.feature-result h3')?.textContent==='active plan.pdf'&&document.querySelector('.feature-result h2')?.textContent==='Merged PDF'");
+ for(const [width,theme] of [[320,'light'],[1100,'dark']]){
+  await cdp('Emulation.setDeviceMetricsOverride',{width,height:800,deviceScaleFactor:1,mobile:false},sessionId);
+  await run(`document.documentElement.dataset.theme='${theme}'`);
+  assert.ok(await run(aligned),theme);
+  assert.equal(await run(thumbnailOffset(resultCard)),-2);
+  assert.equal(await run(statusInset(resultCard)),2);
+  const resultPreview=preview.replace(card,resultCard);
+  const resultPosition=await run(resultPreview);
+  await run(`${resultCard}.querySelector('.history-disclosure').click()`);await wait();
+  assert.deepEqual(await run(resultPreview),resultPosition);
+  await run(`${resultCard}.querySelector('.history-disclosure').click()`);await wait();
+  await shot(`feature-result-${theme}`);
+ }
+ await run("window.cancelId=runFeatureJob('Merge PDF','cancel plan.pdf')");
+ await until("document.querySelector('.feature-active h3')?.textContent==='cancel plan.pdf'");
+ assert.equal(await run(`${activeCard}.querySelector('button:nth-child(2)').disabled`),true);
+ await run(`${activeCard}.querySelector('.active-operation-cancel').click()`);
+ await until("featureWork.signal.aborted&&queueState().find(j=>j.id===cancelId).status==='cancelling'");
+ assert.equal(await run("queueState().find(j=>j.id===activeId).status"),'completed');
+ await run("featureWork.fail()");
+ await until("document.querySelector('.feature-result h3')?.textContent==='active plan.pdf'&&queueState().find(j=>j.id===cancelId).status==='cancelled'");
+ await run("runFeatureJob('Merge PDF','failure plan.pdf')");
+ await until("document.querySelector('.feature-active h3')?.textContent==='failure plan.pdf'");
+ await run("featureWork.fail()");
+ await until("document.querySelector('.feature-result h2')?.textContent==='PDF merge failed'");
+ assert.equal(await run(`${resultCard}.querySelector('[role=alert]').textContent`),'Fixture output failed.');
+ assert.equal(await run("document.querySelectorAll('.feature-result .job-card').length"),1);
+ await run("fixture.view('Queue deletion');seedQueueRemoval('List only.ico',31)");
+ const openRemoval=async (name,openFirst=false)=>{
+  const job=`[...document.querySelectorAll('.job-card')].find(card=>card.querySelector('h3').textContent===${JSON.stringify(name)})`;
+  await until(job);
+  if(openFirst)await run(`${job}.querySelector('.queue-actions button').click()`);
+  await run(`${job}.querySelector('[aria-label="Remove from Queue"]').click()`);
+  await until("document.querySelector('dialog[open]')");
+  return job;
+ };
+ const removeButton="document.querySelector('.removal-dialog-footer button:first-child')";
+ const deleteButton="document.querySelector('.removal-dialog-footer button:last-child')";
+ const pointerDelete=async()=>{
+  const {x,y,hit}=await run(`(()=>{const button=${deleteButton},r=button.getBoundingClientRect(),x=r.left+r.width/2,y=r.top+r.height/2;return {x,y,hit:!button.disabled&&button.contains(document.elementFromPoint(x,y))};})()`);
+  assert.ok(hit,'The enabled Delete file button receives pointer input');
+  await cdp('Input.dispatchMouseEvent',{type:'mousePressed',x,y,button:'left',buttons:1,clickCount:1},sessionId);
+  await cdp('Input.dispatchMouseEvent',{type:'mouseReleased',x,y,button:'left',clickCount:1},sessionId);
+ };
+ const keyboardDelete=async()=>{
+  await run(`${removeButton}.focus()`);
+  for(const type of ['keyDown','keyUp'])await cdp('Input.dispatchKeyEvent',{type,key:'Tab',code:'Tab',windowsVirtualKeyCode:9},sessionId);
+  assert.ok(await run(`document.activeElement===${deleteButton}&&!${deleteButton}.disabled`));
+  await cdp('Input.dispatchKeyEvent',{type:'keyDown',key:'Enter',code:'Enter',text:'\r',unmodifiedText:'\r',windowsVirtualKeyCode:13},sessionId);
+  await cdp('Input.dispatchKeyEvent',{type:'keyUp',key:'Enter',code:'Enter',windowsVirtualKeyCode:13},sessionId);
+ };
+ const listOnly=await openRemoval('List only.ico');
+ await until(`!${deleteButton}.disabled`);
+ assert.equal(await run("document.querySelector('.removal-output-list li').textContent"),'C:\\Fixture outputs\\List only.ico');
+ await run(`${removeButton}.click()`);await until("!document.querySelector('dialog[open]')");
+ assert.ok(await run(`!(${listOnly})&&fixture.fileExists(31)&&!fixture.calls.some(call=>call.cmd==='queue_delete_output')`));
+ await run("seedQueueRemoval('Unverified.ico')");await openRemoval('Unverified.ico');
+ assert.ok(await run(`${deleteButton}.disabled&&!${removeButton}.disabled`));
+ await run(`${removeButton}.click()`);await until("!document.querySelector('dialog[open]')");
+ await run("seedQueueRemoval('最終版_Accessible application icon (transparency retained).ico',32)");
+ const recyclable=await openRemoval('最終版_Accessible application icon (transparency retained).ico',true);
+ await until(`!${deleteButton}.disabled`);
+ await cdp('Emulation.setDeviceMetricsOverride',{width:320,height:800,deviceScaleFactor:1,mobile:false},sessionId);
+ await run("document.documentElement.style.fontSize='200%';fixture.recycleFails=true");
+ await wait();await pointerDelete();await until("document.querySelector('dialog [role=alert]')?.textContent.includes('Close the file')");
+ assert.ok(await run(`Boolean(${recyclable})&&fixture.fileExists(32)`));
+ assert.ok(await run("document.querySelector('.companion-dialog-content').scrollWidth<=document.querySelector('.companion-dialog-content').clientWidth+1"));
+ await run('fixture.recycleFails=false');await keyboardDelete();await until("!document.querySelector('dialog[open]')");
+ assert.ok(await run(`(()=>{const opened=fixture.calls.findLast(c=>c.cmd==='open_queue_output').args.path;
+  return ['queue_removal_paths','queue_delete_output'].every(cmd=>fixture.calls.findLast(c=>c.cmd===cmd).args.output===opened);})()`));
+ assert.ok(await run(`!(${recyclable})&&!fixture.fileExists(32)&&fixture.historyEnabled===false`));
+ await run("fixture.view('Converter')");await until("document.querySelector('h1').textContent==='Converter'");
+ assert.ok(await run("document.querySelector('.feature-result h2').textContent==='Converted file'&&!document.querySelector('.feature-result .queue-actions button:not(.history-disclosure)')"));
+ await run("seedHistoryRemoval();fixture.view('History')");
+ await until("document.querySelector('.job-card h3')?.textContent==='From History.ico'");
+ await run(`${card}.querySelector('.queue-actions button').click()`);
+ await run(`${card}.querySelector('[aria-label="Remove from History"]').click()`);
+ await until(`${deleteButton}&&!${deleteButton}.disabled`);
+ await run('fixture.recycleFails=true');await keyboardDelete();
+ await until("document.querySelector('dialog [role=alert]')?.textContent.includes('Close the file')");
+ assert.ok(await run("fixture.fileExists(33)&&document.querySelector('.job-card h3').textContent==='From History.ico'"));
+ await run('fixture.recycleFails=false');await pointerDelete();await until("!document.querySelector('dialog[open]')");
+ assert.ok(await run("['history_open','history_removal_paths','history_delete'].every(cmd=>fixture.calls.findLast(c=>c.cmd===cmd).args.id==='history-removal')"));
+ assert.ok(await run("!fixture.fileExists(33)&&!document.querySelector('.job-card')"));
+ await run("fixture.view('Queue deletion')");
+ await until("[...document.querySelectorAll('.job-card h3')].some(h=>h.textContent==='From History.ico')");
+ assert.ok(await run("[...document.querySelectorAll('.job-card')].find(card=>card.querySelector('h3').textContent==='From History.ico').querySelector('.queue-actions button').disabled"));
  for(const [mode,count] of [['demo',1],['empty',0],['one',1],['many',40]]){await load(mode);assert.equal(await run("document.querySelectorAll('.job-card').length"),count);if(mode==='many')assert.ok(await run("document.querySelector('.queue-pagination').textContent.includes('13')"));}
  await writeFile(path.join(out,'results.json'),JSON.stringify({titleFallback:true,thumbnailPositionStable:true,nestedInteraction:true,queueProgressStable:true,actions:true,hover:true,reducedMotion:true,responsive:true,contrast},null,2));
  console.log('History, Queue, feature results and file workflow layout checks passed; reports/screenshots: '+out);

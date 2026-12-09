@@ -20,6 +20,7 @@ export async function executeNative(transport:NativeTransport, signal:AbortSigna
     const percent = Number.isFinite(job.percent) ? job.percent : null;
     update({stage:job.message, percent:stage === 'verifying' || stage === 'finalizing' ? null : percent,
       ...(job.destination ? {destination:job.destination} : {}),
+      ...(job.publicationId != null ? {publicationId:job.publicationId} : {}),
       ...('phase' in job ? {conversion:job} : {download:job})});
     if (stage === 'succeeded') return;
     if (stage === 'cancelled') throw Error('Cancelled.');

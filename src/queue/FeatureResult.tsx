@@ -1,15 +1,17 @@
-import {useState, useSyncExternalStore} from 'react';
+import {useId, useState} from 'react';
 import {displayPathText} from '../pathDisplay';
-import {featureResults} from './session';
+import {queue, useFeatureResult, useQueue} from './session';
 import JobCard from './JobCard';
 import JobDetails from './JobDetails';
 import {JobThumbnail} from './JobList';
 import OutputActions, {openQueueOutput, outputOpenError} from './OutputActions';
 import type {Entry, TaskType} from './scheduler';
+import ActiveOperationCard from './ActiveOperationCard';
+import {QueueNotice} from './Queue';
 
 export function FeatureResultCard({entry}:{entry:Entry}) {
   const [actionError, setActionError] = useState('');
-  const saved = entry.status === 'completed' && Boolean(entry.destination);
+  const saved = entry.status === 'completed' && !entry.outputDeleted && Boolean(entry.destination);
   function open(folder:boolean) {
     setActionError('');
     void openQueueOutput(entry, folder).catch(() => setActionError(outputOpenError));
@@ -26,9 +28,28 @@ export function FeatureResultCard({entry}:{entry:Entry}) {
 }
 
 export default function FeatureResult({type}:{type:TaskType}) {
-  const entry = useSyncExternalStore(featureResults.subscribe, featureResults.getSnapshot, featureResults.getSnapshot)[type];
-  if (!entry) return null;
-  return <section className="feature-result" aria-label="Latest result">
+  const entry = useFeatureResult(type);
+  const jobs = useQueue();
+  const running = jobs.find(job => job.type === type && (job.status === 'running' || job.status === 'cancelling'));
+  const heading = useId();
+  if (running) return <section className="feature-result feature-active" aria-label="Active operation">
+    <ul className="queue-list"><ActiveOperationCard key={running.id} entry={running} cancel={id=>queue.cancel(id)}/></ul>
+  </section>;
+  if (!entry) {
+    const waiting = jobs.find(job => job.type === type && job.status === 'waiting');
+    return waiting ? <div className="feature-result"><QueueNotice entry={waiting}/></div> : null;
+  }
+  const [success, failure] = resultHeadings[type];
+  return <section className="feature-result" aria-labelledby={heading}>
+    <h2 id={heading}>{entry.status === 'completed' ? success : failure}</h2>
     <ul className="queue-list"><FeatureResultCard key={entry.id} entry={entry}/></ul>
   </section>;
 }
+
+const resultHeadings:Record<TaskType, [success:string, failure:string]> = {
+  Downloader:['Downloaded media','Download failed'],
+  Converter:['Converted file','Conversion failed'],
+  'Images to PDF':['Created PDF','PDF creation failed'],
+  'Merge PDF':['Merged PDF','PDF merge failed'],
+  'Sign PDF':['Signed PDF','PDF signing failed'],
+};

@@ -19,6 +19,24 @@ fn save_destination_enforces_selected_extension_and_protects_existing_outputs() 
 }
 
 #[test]
+fn active_folder_uses_the_approved_save_location_before_publication() {
+    let dir = test_dir();
+    let chosen = dir.path().join("chosen");
+    let staging = dir.path().join("temporary staging");
+    fs::create_dir(&chosen).unwrap();
+    fs::create_dir(&staging).unwrap();
+    let destination = chosen.join("not yet published.pdf");
+    let core = Core::default();
+    assert!(core.approved_destination_folder(&destination).is_none());
+    core.remember_destination_folder(&destination);
+    assert_eq!(core.approved_destination_folder(&destination), Some(chosen.canonicalize().unwrap()));
+    assert!(core.approved_destination_folder(&staging.join("stage.pdf")).is_none());
+    assert!(core.approved_destination_folder(Path::new("relative.pdf")).is_none());
+    fs::remove_dir(&chosen).unwrap();
+    assert!(core.approved_destination_folder(&destination).is_none());
+}
+
+#[test]
 fn session_queue_ownership_inputs_destinations_and_shutdown() {
     let dir = test_dir();
     let input = dir.path().join("source.txt");
