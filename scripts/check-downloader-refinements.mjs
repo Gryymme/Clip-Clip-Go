@@ -118,8 +118,10 @@ try{
  assert.deepEqual(await run("[...document.querySelector('#audio-track').options].map(o=>o.textContent)"),['English (US) ∙ Original','Tamil']);
  await run("controller.change({audioTrack:'ta'})");await until("controller.plan&&controller.settings.format==='mkv'");
  assert.equal(await run("document.querySelector('#audio-setting').value"),'keep');
+ const browserActions="[...document.querySelectorAll('.browser-entry .file-summary-actions button')].map(button=>button.textContent)";
  assert.ok(await run(`(()=>{const card=document.querySelector('.browser-entry .file-container'),heading=card.querySelector('h2'),status=card.querySelector('.connection-pill');
   return heading.nextElementSibling===status&&getComputedStyle(heading).marginBottom==='0px'&&getComputedStyle(status).marginTop==='4px'&&card.textContent.includes('Browser companion setup');})()`));
+ assert.deepEqual(await run(browserActions),['Browser companion setup']);
  await chooseAudio('mute');
  assert.equal(await run("document.querySelector('#audio-track')===null"),true);
  await chooseAudio('keep');
@@ -160,11 +162,13 @@ try{
  await run("receive('newer')");await until("!document.querySelector('.inspection-status')");await run("releaseInspection()");
  await until("nativeCalls.some(c=>c.cmd==='inspect_browser_download'&&c.args.id==='newer')");
  await until("document.querySelector('.browser-entry .inspection-status [role=status]')?.textContent==='Fetching Media'");
+ assert.deepEqual(await run(browserActions),['Browser companion setup']);
  assert.equal(await run("document.querySelector('#download-mode')===null"),true);
  assert.ok(await run("!document.querySelector('main').textContent.includes('Retrieved older')"));
  await run("window.holdInspection=false;releaseInspection()");await until("controller.plan&&controller.inspection.source.candidateId==='newer'");
  assert.equal(await run("document.querySelector('#download-mode').closest('section[aria-label]').ariaLabel"),'Browser Companion');
  assert.equal(await run("document.querySelector('section[aria-label=\"Browser Companion\"] h2').textContent"),'Retrieved newer');
+ assert.deepEqual(await run(browserActions),['Download WEBM']);
  assert.ok(await run("!!document.querySelector('section[aria-label=\"Browser Companion\"] img')"));
  await checkAudioControlOrder();
  await checkExpandedSettings();
@@ -211,6 +215,7 @@ try{
  assert.ok(await run("!document.querySelector('.browser-entry .button-primary').textContent.endsWith('again')"));
  await run("receive(null)");await wait();
  await run('controller.inspect()');await until("controller.plan&&controller.inspection.source.kind==='link'");
+ assert.deepEqual(await run(browserActions),['Browser companion setup']);
  const inspections=await run("nativeCalls.filter(x=>x.cmd.startsWith('inspect_')).length");
  await run("choosePage('Converter')");await wait();
  assert.equal(await run("document.querySelectorAll('.process-status').length"),1);

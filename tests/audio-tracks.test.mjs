@@ -10,6 +10,7 @@ const dub={id:'dub-en',language:'en',name:'English dub',original:false,isDefault
 const audio=(id,track,codec='aac')=>({id,audioTrack:track,ext:'m4a',video:false,audio:true,uncertain:false,acodec:codec,vcodec:null,bitrate:128,height:null,fps:null,size:null,approximateSize:false});
 const media={title:'An English title does not establish original language',source:'Fixture',duration:null,thumbnail:null,audioTracks:[original,dub],defaultAudioTrack:original.id,formats:[{...audio('video',null),video:true,audio:false,acodec:null,vcodec:'h264',height:1080,fps:30},audio('ja-aac',original.id),audio('ja-opus',original.id,'opus'),audio('en-aac',dub.id)]};
 const encoders=contract.encoders.map(e=>e.id);
+const ssrOptions={server:{middlewareMode:true,hmr:false,ws:false,watch:null},optimizeDeps:{noDiscovery:true,include:[]},appType:'custom'};
 
 test('native track default initializes both input flows without using UI language or format bitrate',()=>{
  for(const input of ['pasted','companion']){
@@ -34,11 +35,12 @@ test('explicit track survives quality/container/mode/audio options and immutable
 });
 
 test('audio selector uses existing form controls, groups encodings, supports long labels, and hides when unnecessary',async()=>{
- const server=await createServer({server:{middlewareMode:true},appType:'custom'});
+ const server=await createServer(ssrOptions);
  try{
   const {default:Downloader}=await server.ssrLoadModule('/src/downloader/Downloader.tsx');
   const noop=()=>{},s=inspectionSettings(media);
-  const view=(m,settings=s,busy=false)=>render(h(Downloader,{controller:{inspection:{id:1,media:m},settings,capabilities:{encoders},url:'',folder:null,name:'fixture',plan:{summary:'Output MP4 · selected audio',uncertain:false,audioTrack:original},change:noop,setUrl:noop,inspect:noop,start:noop,cancel:noop,busy}}));
+  const url='https://example.test/media';
+  const view=(m,settings=s,busy=false)=>render(h(Downloader,{controller:{inspection:{id:1,media:m,source:{kind:'link',url}},settings,capabilities:{encoders},url,folder:null,name:'fixture',plan:{summary:'Output MP4 · selected audio',uncertain:false,audioTrack:original},change:noop,setUrl:noop,inspect:noop,start:noop,cancel:noop,busy}}));
   const html=view(media);
   assert.match(html,/<label class="field-label" for="audio-track">Audio track<\/label>/);
   const select=html.match(/<select id="audio-track"[\s\S]*?<\/select>/)[0];
@@ -56,7 +58,7 @@ test('audio selector uses existing form controls, groups encodings, supports lon
 });
 
 test('real Queue handoff retains native-selected audio summary and ticket across later desktop edits',async()=>{
- const server=await createServer({server:{middlewareMode:true},appType:'custom'});
+ const server=await createServer(ssrOptions);
  const savedWindow=globalThis.window;
  try{
   // Keep isTauri false while importing: no session startup, listeners or real app-data writes.

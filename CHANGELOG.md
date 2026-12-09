@@ -2,6 +2,26 @@
 
 All notable changes to ClipClipGO are documented here.
 
+## [2.1.0] - 2026-12-09
+
+Compared with the December 7 Windows x64 2.0.0 candidate and the nearest release-era Git commit, `8b876ab`. The 2.0.0 folder includes the installer and payload verification. Its exact source snapshot was unavailable.
+
+### Added
+
+- Convert supported images to ICO with transparency. Larger images fit within 256 × 256 pixels while keeping their proportions.
+- Track running jobs on each tool page with progress, an ETA when available, cancellation, and access to the chosen output folder. The same area shows the latest result, including when History saving is off. Successful jobs can be repeated with the same inputs and settings.
+- Open the shared file removal dialog from finished Queue jobs. Remove only the list entry or send the verified output to the Windows Recycle Bin, including with History saving off.
+
+### Changed
+
+- Keep retrieved media, output settings, and Download together in the originating Media Link or Browser Companion panel. Cancel media inspection separately from a running download.
+- Group conversion and PDF settings with the selected files. Images to PDF and Merge PDF use scrollable, reorderable file lists. Their Queue and History cards display the output filename when available.
+
+### Fixed
+
+- Handle conflicting language tags on a verified single-track YouTube download without switching tracks or assigning an unconfirmed language. Confirmed wrong-track output remains blocked.
+- Return focus to the main window after **Save and close** stages a Sign PDF draft.
+
 ## [2.0.0] - 2026-12-07
 
 Compared with the source and payload of the December 2 replacement 1.1.0 installer.

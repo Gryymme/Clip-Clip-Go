@@ -72,7 +72,7 @@ export default function Downloader({controller:c,companion,onBrowserSetup}:{cont
   {(onBrowserSetup||received||browserFetching)&&<section className="workflow-section browser-entry" aria-label="Browser Companion">
    <SelectionCard title={browserMedia?.title??'Browser Companion'} icon="video"
     preview={browserMedia&&<Thumbnail key={c.inspection!.id} url={browserMedia.thumbnail}/>}
-    actions={<>{browserMedia&&downloadButton}{onBrowserSetup&&<button type="button" className="button button-secondary" onClick={onBrowserSetup}>Browser companion setup</button>}</>}
+    actions={browserMedia?downloadButton:onBrowserSetup&&<button type="button" className="button button-secondary" onClick={onBrowserSetup}>Browser companion setup</button>}
     footer={browserFetching?<InspectionStatus controller={c}/>:browserMedia&&<DownloadOptions key={c.inspection!.id} c={c} media={browserMedia}/>}>
     {browserMedia&&facts(browserMedia)}
     {received&&<BrowserSource key={received.id} candidate={received} inspected={Boolean(browserMedia)} disabled={disabled||!c.capabilities}
