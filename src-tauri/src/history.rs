@@ -21,6 +21,8 @@ pub struct Record {
     pub summary: String,
     pub source: String,
     pub output: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub output_count: Option<u16>,
     #[serde(default)]
     pub published_files: Vec<PublishedFile>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -85,7 +87,7 @@ pub fn publication_files(path: &Path) -> Vec<PublishedFile> {
         files
     }
 }
-fn checked_file(path: &Path) -> Result<PublishedFile> {
+pub(crate) fn checked_file(path: &Path) -> Result<PublishedFile> {
     use std::os::windows::fs::MetadataExt;
     for ancestor in path.ancestors() {
         let m = std::fs::symlink_metadata(ancestor).map_err(|_| "Output or parent unavailable")?;
@@ -186,7 +188,7 @@ impl Record {
                 .chars()
                 .all(|c| c.is_ascii_alphanumeric() || c == '-')
             || self.id.is_empty()
-            || !["Converter", "Images to PDF", "Merge PDF", "Sign PDF", "Downloader"]
+            || !["Converter", "Images to PDF", "Merge PDF", "Split PDF", "Sign PDF", "Downloader"]
                 .contains(&self.task.as_str())
             || !["completed", "failed", "cancelled"].contains(&self.status.as_str())
             || !["image", "video", "audio", "document"].contains(&self.category.as_str())
@@ -209,6 +211,9 @@ impl Record {
         });
         if self.status != "completed" {
             self.output = None;
+        }
+        if self.task != "Split PDF" || self.output.is_none() || !self.output_count.is_some_and(|count| (1..=500).contains(&count)) {
+            self.output_count = None;
         }
         if let Some(p) = &self.output {
             if p.len() > 32768 || p.contains('\0') || !Path::new(p).is_absolute() {
@@ -476,6 +481,7 @@ mod tests {
             summary: "FLAC".into(),
             source: "tone.wav".into(),
             output: Some(r"C:\fixture.flac".into()),
+            output_count: None,
             published_files: vec![],
             output_deleted: false,
             failure: Some("https://media.test/item?signature=private Cookie: password".into()),
@@ -483,6 +489,26 @@ mod tests {
             thumbnail: None,
         }
     }
+    #[test]
+    fn split_pdf_history_persists_output_count_and_respects_disabled_recording() {
+        let d = dir();
+        let path = d.path().join("history.json");
+        let mut store = Store::default();
+        let mut split = record(1, "completed");
+        split.task = "Split PDF".into();
+        split.output = Some(r"C:\PDFs\report-split".into());
+        split.output_count = Some(3);
+        store.change(&path, Change::Append { record: split.clone() }).unwrap();
+        let saved = Store::default().change(&path, Change::Load).unwrap();
+        assert_eq!(saved.records[0].task, "Split PDF");
+        assert_eq!(saved.records[0].output_count, Some(3));
+        assert_eq!(saved.records[0].output, split.output);
+        store.change(&path, Change::Enabled { enabled: false }).unwrap();
+        split.id = "disabled-split".into();
+        let saved = store.change(&path, Change::Append { record: split }).unwrap();
+        assert_eq!(saved.records.len(), 1);
+    }
+
     #[test]
     fn persistence_order_dedup_removal_clear_and_toggle() {
         let d = dir();
@@ -879,6 +905,7 @@ mod removal_tests {
             summary: "PNG".into(),
             source: "source.pdf".into(),
             output: Some(dir.path().to_string_lossy().into()),
+            output_count: None,
             failure: None,
             category: "image".into(),
             thumbnail: None,
@@ -1194,7 +1221,7 @@ mod thumbnail_tests {
         let root=Path::new(env!("CARGO_MANIFEST_DIR")).join("target/history-persistence-fixtures");std::fs::create_dir_all(&root).unwrap();
         let dir=tempfile::tempdir_in(root).unwrap();let history=dir.path().join("history-v1.json");let cache=dir.path().join("history-thumbnails-v1");
         let output=dir.path().join("Published 王's image.png");image::RgbaImage::from_pixel(640,360,image::Rgba([30,70,100,255])).save(&output).unwrap();
-        let record=Record{id:"persistent-job".into(),task:"Converter".into(),title:"Generated fixture".into(),diagnostics:None,status:"completed".into(),started_at:1,finished_at:2,summary:"PNG".into(),source:"source.png".into(),output:Some(output.to_string_lossy().into()),published_files:publication_files(&output),output_deleted:false,failure:None,category:"image".into(),thumbnail:None};
+        let record=Record{id:"persistent-job".into(),task:"Converter".into(),title:"Generated fixture".into(),diagnostics:None,status:"completed".into(),started_at:1,finished_at:2,summary:"PNG".into(),source:"source.png".into(),output:Some(output.to_string_lossy().into()),output_count:None,published_files:publication_files(&output),output_deleted:false,failure:None,category:"image".into(),thumbnail:None};
         Store::default().change(&history,Change::Append{record}).unwrap();(dir,history,cache)
     }
     fn run(history:&Path,cache:&Path,generate:&mut impl FnMut(&Path)->Result<crate::preview::Thumbnail>,probe:&mut impl FnMut(&Path)->OutputState)->Result<crate::preview::Thumbnail>{

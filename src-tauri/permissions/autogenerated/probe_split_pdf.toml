@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-probe-split-pdf"
+description = "Enables the probe_split_pdf command without any pre-configured scope."
+commands.allow = ["probe_split_pdf"]
+
+[[permission]]
+identifier = "deny-probe-split-pdf"
+description = "Denies the probe_split_pdf command without any pre-configured scope."
+commands.deny = ["probe_split_pdf"]

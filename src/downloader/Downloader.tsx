@@ -57,7 +57,7 @@ export default function Downloader({controller:c,companion,onBrowserSetup}:{cont
  return <div className="downloader">
   <section className="workflow-section download-link-card" aria-label="Media Link">
    <SelectionCard title={linkMedia?.title??'Media Link'} icon="download"
-    description={linkMedia?undefined:'Inspect a media page or direct link.'}
+    description={linkMedia?undefined:'Inspect a page or direct link to detect video.'}
     preview={linkMedia&&<Thumbnail key={c.inspection!.id} url={linkMedia.thumbnail}/>}
     actions={linkMedia?downloadButton:<button form="download-link-form" className="button button-primary" disabled={disabled||!c.url.trim()||!c.capabilities} type="submit">Inspect link</button>}
     footer={c.fetchingSource?.kind==='link'?<InspectionStatus controller={c}/>:linkMedia&&<DownloadOptions key={c.inspection!.id} c={c} media={linkMedia}/>}>

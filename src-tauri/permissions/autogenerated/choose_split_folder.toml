@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-choose-split-folder"
+description = "Enables the choose_split_folder command without any pre-configured scope."
+commands.allow = ["choose_split_folder"]
+
+[[permission]]
+identifier = "deny-choose-split-folder"
+description = "Denies the choose_split_folder command without any pre-configured scope."
+commands.deny = ["choose_split_folder"]

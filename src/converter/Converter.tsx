@@ -44,7 +44,7 @@ export default function Converter({ state, dispatch, busy, conversion: c }: {
   const chooseButton = <button className={`button ${file ? 'button-secondary' : 'button-primary'}`} type="button" ref={selectButton} disabled={locked || inspecting || selecting} onClick={() => void selectFile()}>{selecting ? 'Choosing…' : file ? 'Replace' : 'Choose file'}</button>;
   const convertButton = <ConversionAction controller={c} task="Converter" label="Convert file" disabled={!c.canConvert} onStart={c.start}/>;
   const settings = file && <section className="workflow-section output-section aligned-form-copy" aria-labelledby="output-heading">
-      <h3 id="output-heading" className="dropdown-label">Output</h3>
+      <h3 id="output-heading">Output</h3>
       <label className="sr-only" htmlFor="output-format">Output format</label>
       <select id="output-format" value={state.output} disabled={selecting || locked || ((mediaInput || imageInput) && inspecting) || (mediaInput && !c.engine?.ready)} aria-describedby={(state.output&&outputHelp(file.format,state.output)?"output-help ":"")+"output-availability"} onChange={e => dispatch({ type: 'output', format: e.target.value })}>
         {file && outputGroups(file.format).map(group => <optgroup key={group.label} label={group.label}>{group.formats.filter(format=>format!=='gif' || Boolean(c.media?.video && c.formats.find(item=>item.format==='gif')?.available)).map(format => {

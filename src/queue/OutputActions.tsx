@@ -11,9 +11,9 @@ export function queueDestinationFolder(path:string, open:boolean) {
   return invoke<boolean>('queue_destination_folder', {path, open});
 }
 
-export default function OutputActions({onOpen, disabled = false, outputDisabled = disabled, folderDisabled = disabled}:{onOpen:(folder:boolean)=>void;disabled?:boolean;outputDisabled?:boolean;folderDisabled?:boolean}) {
+export default function OutputActions({onOpen, disabled = false, outputDisabled = disabled, folderDisabled = disabled, folderOnly = false}:{onOpen:(folder:boolean)=>void;disabled?:boolean;outputDisabled?:boolean;folderDisabled?:boolean;folderOnly?:boolean}) {
   return <>
-    <button className="button button-secondary" type="button" disabled={outputDisabled} onClick={() => onOpen(false)}>Open output</button>
+    {!folderOnly && <button className="button button-secondary" type="button" disabled={outputDisabled} onClick={() => onOpen(false)}>Open output</button>}
     <button className="button button-secondary" type="button" disabled={folderDisabled} onClick={() => onOpen(true)}>Open folder</button>
   </>;
 }

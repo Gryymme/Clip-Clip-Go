@@ -5,6 +5,7 @@ import {insideDrop} from '../converter/drop';
 import SavedSignatures, {DeleteSavedSignatureDialog, useSavedSignatures, type SavedKey} from './SavedSignatures';
 import {unsupportedNotice} from './signatureNotice';
 import AppDialog from '../components/AppDialog';
+import HelpButton from '../components/HelpButton';
 import Icon from '../components/Icon';
 import {colors, type Color} from './model';
 import {drawAction, emptyHistory, maxWeight, pad, signaturePadRadius, signatureTabs, tabForKey, usableDrawing, type Asset, type Point, type Sensitivity, type SignatureTab, type Stroke} from './signatureModel';
@@ -97,13 +98,8 @@ export function SignatureUploadActions({sensitivity,pending,adjust,help}:{
   sensitivity:Sensitivity; pending:boolean; adjust:(value:Sensitivity)=>void; help:()=>void;
 }) {
   return <div className="signature-sensitivity">
-    <label className="dropdown-label" htmlFor="signature-background">Background removal</label>
-    <button type="button" className="sign-tool-button" aria-label="Learn more about background removal" title="Learn more"
-      disabled={pending} onClick={event => { event.currentTarget.focus({preventScroll:true}); help(); }}>
-      <svg className="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" aria-hidden="true">
-        <circle cx="12" cy="12" r="9" /><path d="M9.5 9a2.5 2.5 0 1 1 4 2c-1.2 1-1.5 1.3-1.5 2.5m0 3h.01" />
-      </svg>
-    </button>
+    <label htmlFor="signature-background">Background removal</label>
+    <HelpButton topic="background removal" disabled={pending} onOpen={help} />
     <select id="signature-background" value={sensitivity} disabled={pending} onChange={event => adjust(event.currentTarget.value as Sensitivity)}>
       <option value="faint">Keep faint ink</option><option value="standard">Standard</option><option value="clean">Clean edges</option>
     </select>
@@ -112,7 +108,7 @@ export function SignatureUploadActions({sensitivity,pending,adjust,help}:{
 
 export function BackgroundRemovalHelp({onClosed}:{onClosed:()=>void}) {
   return <AppDialog title="Background removal" onClosed={onClosed}>{() =>
-    <dl className="signature-removal-help">
+    <dl className="option-help">
       <dt><strong>Keep faint ink</strong></dt><dd>Try this for light strokes. It keeps strokes close in color to the paper and can leave some paper residue.</dd>
       <dt><strong>Standard</strong></dt><dd>Start here for most signatures. It balances keeping ink with removing the paper background.</dd>
       <dt><strong>Clean edges</strong></dt><dd>Try this if paper residue is still visible. It removes more near-background pixels and can remove faint strokes too.</dd>

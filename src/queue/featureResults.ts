@@ -16,7 +16,7 @@ export class FeatureResults {
   getSnapshot = () => this.entries;
 
   accept(entry: Entry) {
-    if (entry.status !== 'completed' && entry.status !== 'failed') return;
+    if (entry.status !== 'completed' && entry.status !== 'failed' && !(entry.type === 'Split PDF' && entry.status === 'cancelled')) return;
     this.entries = {...this.entries, [entry.type]:entry};
     this.listeners.forEach(listener => listener());
   }

@@ -341,6 +341,7 @@
   position: absolute;
   z-index: 3;
   inset: calc(100% + 2px) 0 auto;
+  inset-inline: calc(-1 * var(--dropdown-offset)) var(--dropdown-offset);
   display: grid;
   gap: 1px;
   padding: 2px;

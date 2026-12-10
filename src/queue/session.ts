@@ -10,6 +10,7 @@ import {executeNative} from './runner';
 import {FeatureResults} from './featureResults';
 import {afterMainCommit} from '../mainStartup';
 import type { ConversionJob } from '../converter/conversion';
+import type { SplitRequest } from '../converter/splitPdfPlan';
 import type { DownloadJob, DownloadSettings } from '../downloader/model';
 
 export const queue = new Scheduler();
@@ -84,7 +85,9 @@ export async function runNative(
   }, signal, update);
 }
 export function submitConversion<T>(type: Exclude<TaskType, 'Downloader'>, title: string, source: string, destination: string, payload: T, start: (snapshot:T) => Promise<ConversionJob>, thumbnail?:Entry['thumbnail']) {
-  const metadata = {type, title, source, destination,summary:type==='Converter'?(payload as {format?:string}).format?.toUpperCase():type==='Images to PDF'?`PDF · ${JSON.stringify((payload as {size?:unknown}).size??'default')}`:'PDF · source order'};
+  const split = type === 'Split PDF' ? payload as SplitRequest : undefined;
+  const metadata = {type, title, source, destination, outputCount:split?.outputCount,
+    summary:split ? (split.mode === 'everyPage' ? 'Every page' : 'Page ranges') : type==='Converter'?(payload as {format?:string}).format?.toUpperCase():type==='Images to PDF'?`PDF · ${JSON.stringify((payload as {size?:unknown}).size??'default')}`:'PDF · source order'};
   return queue.submitSnapshot({...metadata, thumbnail, operationKey:JSON.stringify(payload)}, payload, (snapshot, signal, update) => runNative('conversion', () => start(snapshot), signal, update), JSON.stringify([metadata, payload]));
 }
 export async function submitDownload(inspectionId: number, settings: DownloadSettings, name: string, title: string, source: string, bitmapKey?:string) {

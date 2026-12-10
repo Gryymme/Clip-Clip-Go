@@ -334,10 +334,6 @@
   background: var(--color-surface);
   font: inherit;
 }
-.signature-removal-help { margin: 0; }
-.signature-removal-help strong { font-weight: var(--weight-bold); }
-.signature-removal-help dd { margin: var(--space-1) 0 var(--space-3); }
-.signature-removal-help dd:last-child { margin-block-end: 0; }
 .signature-create-actions {
   display: flex;
   align-items: center;
@@ -442,6 +438,7 @@
   background: var(--color-surface);
 }
 @media (hover: hover) and (pointer: fine) {
+  .signature-saved-item:not([data-editing="true"]) .signature-saved-card:enabled:not([aria-disabled="true"]):hover { background-color: var(--color-clickable-hover); }
   .signature-saved-actions { opacity: 0; pointer-events: none; }
   .signature-saved-item:is(:hover, :focus-within, [data-editing="true"]) .signature-saved-actions { opacity: 1; pointer-events: auto; }
 }

@@ -32,7 +32,7 @@ export default function ImagesToPdf({ conversion: c, selecting }: { conversion: 
         </li>)}
       </ol>
     </section>
-    <section className="file-settings-section aligned-form-copy" aria-labelledby="pdf-options-heading"><h3 id="pdf-options-heading" className="dropdown-label">PDF options</h3>
+    <section className="file-settings-section aligned-form-copy" aria-labelledby="pdf-options-heading"><h3 id="pdf-options-heading">PDF options</h3>
       <label className="field-label" htmlFor="pdf-page-size">Page size</label><select id="pdf-page-size" value={c.pageSize} aria-describedby="image-page-defaults" disabled={locked} onChange={e => c.setPageSize(e.target.value as PageSize)}><option value="a4">A4</option><option value="letter">Letter (8.5 × 11 in)</option><option value="legal">Legal (8.5 × 14 in)</option><option value="image">Image sized</option><option value="custom">Custom</option></select>
       <p className="field-help" id="image-page-defaults">{c.pageSize === 'image' ? '150 DPI with no margins.' : 'Fit images inside 0.5-inch (12.7 mm) margins.'} Aspect ratio and image orientation are preserved.</p>
       {c.pageSize==='custom' && <div className="custom-page-size">

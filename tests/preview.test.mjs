@@ -29,7 +29,7 @@ test('a disposed preview ignores completion and rejection',async()=>{
  requests.start('removed.png',s=>states.push(s));requests.stop();finish(image);await flush();assert.equal(states.length,1);
 });
 test('navigation starts with History and exposes all independent conversion destinations',()=>{
- assert.deepEqual(pages.map(p=>p.name),['History','Queue','Downloader','Converter','Images to PDF','Merge PDF','Sign PDF','Settings']);
- for(const page of ['Converter','Images to PDF','Merge PDF'])assert.equal(isConversionPage(page),true);
+ assert.deepEqual(pages.map(p=>p.name),['History','Queue','Downloader','Converter','Images to PDF','Merge PDF','Split PDF','Sign PDF','Settings']);
+ for(const page of ['Converter','Images to PDF','Merge PDF','Split PDF'])assert.equal(isConversionPage(page),true);
  assert.equal(isConversionPage('History'),false);
 });

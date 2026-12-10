@@ -4,6 +4,19 @@ use crate::process::Captured;
 use std::{collections::VecDeque, fs, time::Duration};
 
 #[test]
+fn split_pdf_commands_are_available_only_to_the_local_main_window() {
+    let mut context: tauri::Context<tauri::Wry> = tauri::generate_context!();
+    let authority = context.runtime_authority_mut();
+    let local = tauri::ipc::Origin::Local;
+    let remote = tauri::ipc::Origin::Remote { url: "https://example.test".parse().unwrap() };
+    for command in ["probe_split_pdf", "choose_split_folder", "start_split_pdf"] {
+        assert!(authority.resolve_access(command, "main", "main", &local).is_some(), "main: {command}");
+        assert!(authority.resolve_access(command, "sign-pdf", "sign-pdf", &local).is_none(), "sign-pdf: {command}");
+        assert!(authority.resolve_access(command, "main", "main", &remote).is_none(), "remote: {command}");
+    }
+}
+
+#[test]
 fn save_destination_enforces_selected_extension_and_protects_existing_outputs() {
     let dir = test_dir();
     let typed = dir.path().join("Chosen name.mp3");

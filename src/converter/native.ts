@@ -5,6 +5,7 @@ import { inputExtensions } from './formats';
 import type { NativeFile } from './selection';
 import type { EngineReport, MediaInfo, ImageInfo, PdfInfo, ConversionFormat, ConversionJob } from './conversion';
 import type { Thumbnail } from './preview';
+import type { SplitRequest } from './splitPdfPlan';
 export async function generatePreview(inputPath: string, requestId: number): Promise<Thumbnail> { desktop(); return invoke('generate_preview', { inputPath, requestId }); }
 export async function cancelPreview(requestId: number): Promise<void> { desktop(); return invoke('cancel_preview', { requestId }); }
 
@@ -35,6 +36,12 @@ export async function cancelConversion(id: number): Promise<void> { desktop(); r
 export async function claimDrop(paths:string[],imagesOnly:boolean):Promise<{files:NativeFile[];rejected:string[]}> {desktop();return invoke('claim_drop',{paths,imagesOnly});}
 
 export async function selectPdfs(): Promise<NativeFile[] | null> { desktop(); return invoke('select_pdfs'); }
+export async function selectPdf(): Promise<NativeFile | null> { desktop(); return invoke('select_media_file', {extensions:['pdf'], pdfOnly:true}); }
+export async function probeSplitPdf(inputPath: string): Promise<number> { desktop(); return invoke('probe_split_pdf', {inputPath}); }
+export async function chooseSplitFolder(inputPath: string): Promise<string | null> { desktop(); return invoke('choose_split_folder', {inputPath}); }
+export async function startSplitPdf(inputPath: string, outputPath: string, settings: SplitRequest): Promise<ConversionJob> {
+  desktop(); return invoke('start_split_pdf', {inputPath, outputPath, settings});
+}
 export async function startMergePdf(inputPaths: string[], outputPath: string): Promise<ConversionJob> { desktop(); return invoke('start_merge_pdf', { inputPaths, outputPath }); }
 export async function claimPdfDrop(paths: string[]): Promise<{files:NativeFile[];rejected:string[]}> { desktop(); return invoke('claim_drop', { paths, imagesOnly:false, pdfsOnly:true }); }
 

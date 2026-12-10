@@ -77,12 +77,12 @@ try{
  assert.equal(await run("nativeCalls.filter(c=>c==='configure_engines').length"),1);
  assert.equal(await run('removals'),1);await run("dispatchEvent(new Event('clipclipgo:shell-ready'))");assert.equal(await run('removals'),1);
  // The deliberately unresolved engine/optional work never prevented shell readiness.
- await run("[...document.querySelectorAll('nav button')].find(b=>b.textContent==='Converter').click()");await until("document.querySelector('h1').textContent==='Converter'");
+ await run("[...document.querySelectorAll('nav button')].find(b=>b.textContent==='Converter').click()");await until("document.querySelector('h1').textContent==='File Converter'");
  assert.deepEqual(await run("document.querySelector('.page-content').getAnimations().map(a=>a.effect.getTiming().duration).sort((a,b)=>a-b)"),[420,720]);
  assert.equal(await run("document.querySelector('.page-content').getAnimations().every(a=>a.effect.getKeyframes().every(f=>!('filter' in f)&&!('backdropFilter' in f)))"),true);
  assert.equal(await run("getComputedStyle(document.querySelector('.page-content')).filter"),'none');
  await navigate('handoff&theme=dark');await until("document.documentElement.dataset.startup==='ready'");
- assert.equal(await run("document.querySelector('h1').textContent"),'Downloader');assert.ok(await run('startupFadeAt-firstSplashFrame>=2000'),'Splash minimum must precede the additional fade');
+ assert.equal(await run("document.querySelector('h1').textContent"),'Online Video Downloader');assert.ok(await run('startupFadeAt-firstSplashFrame>=2000'),'Splash minimum must precede the additional fade');
  assert.equal(await run("nativeCalls.filter(c=>c==='inspect_browser_download').length"),1);
  assert.equal(await run("nativeCalls.filter(c=>c==='configure_engines').length"),1);
  assert.equal(await run("document.querySelector('.page-content').getAnimations().length"),0);

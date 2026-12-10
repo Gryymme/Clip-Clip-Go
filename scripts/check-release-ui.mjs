@@ -35,7 +35,7 @@ try{
  const run=async(expression)=>{const r=await cdp('Runtime.evaluate',{expression,awaitPromise:true,returnByValue:true},sessionId);assert.ok(!r.exceptionDetails,JSON.stringify(r.exceptionDetails));return r.result.value;};
  const until=e=>run(`new Promise((resolve,reject)=>{let n=0;const t=setInterval(()=>{if(${e}){clearInterval(t);resolve(true)}else if(++n>200){clearInterval(t);reject(${JSON.stringify(e)})}},20)})`);
  const wait=(ms=180)=>run(`new Promise(r=>setTimeout(r,${ms}))`);
- const nav=async page=>{await run(`[...document.querySelectorAll('.navigation-button')].find(n=>n.textContent===${JSON.stringify(page)}).click()`);await until(`document.querySelector('h1').textContent===${JSON.stringify(page)}`);};
+ const nav=async page=>{await run(`[...document.querySelectorAll('.navigation-button')].find(n=>n.textContent===${JSON.stringify(page)}).click()`);await until(`document.querySelector('.navigation-button[aria-current="page"]').textContent===${JSON.stringify(page)}`);};
  const shot=async(name,clip)=>{const r=await cdp('Page.captureScreenshot',{format:'png',...(clip?{clip}: {})},sessionId);await writeFile(path.join(out,name+'.png'),Buffer.from(r.data,'base64'));return Buffer.from(r.data,'base64');};
  await cdp('Emulation.setFocusEmulationEnabled',{enabled:true},sessionId);
  await cdp('Emulation.setDeviceMetricsOverride',{width:1100,height:740,deviceScaleFactor:1,mobile:false},sessionId);
@@ -106,7 +106,7 @@ try{
   await nav('Settings');await nav('History');assert.equal(await run("document.querySelector('.history-disclosure').getAttribute('aria-expanded')"),'false');
   await nav('Downloader');await run("(()=>{const i=document.querySelector('#media-url');Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(i,'https://example.test/portfolio');i.dispatchEvent(new Event('input',{bubbles:true}))})()");
   await run("[...document.querySelectorAll('button')].find(b=>b.textContent==='Browser companion setup').click()");await until("document.querySelector('dialog[open]')");await wait(200);
-  assert.equal(await run("document.querySelector('h1').textContent"),'Downloader');
+  assert.equal(await run("document.querySelector('h1').textContent"),'Online Video Downloader');
   assert.equal(await run("document.querySelectorAll('.companion-steps>li').length"),4);
   assert.equal(await run("(document.querySelector('.companion-connection-status').textContent.match(/Bridge ready/g)||[]).length"),1);
   assert.equal(await run("new Set([...document.querySelectorAll('.companion-steps>li>p:first-child,.companion-steps label')].map(n=>getComputedStyle(n).fontSize)).size"),1);

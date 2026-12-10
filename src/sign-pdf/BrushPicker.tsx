@@ -16,7 +16,7 @@ export default function BrushPicker({brush,choose,disabled}:{brush:Brush;choose:
   useEffect(() => {
     if (!open) return;
     function closeOutside(event:globalThis.PointerEvent) {
-      if (!(event.target instanceof Node) || !root.current?.contains(event.target)) setOpen(false);
+      if (root.current && !event.composedPath().includes(root.current)) setOpen(false);
     }
     window.addEventListener('pointerdown',closeOutside,true);
     return () => window.removeEventListener('pointerdown',closeOutside,true);
@@ -42,12 +42,14 @@ export default function BrushPicker({brush,choose,disabled}:{brush:Brush;choose:
   }
 
   return <div className="pdf-brush-picker" ref={root} onBlur={event => {
-    if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false);
+    // Native focus handoffs can omit the destination. Pointer dismissals are
+    // already handled above, so only a confirmed focus departure closes here.
+    if (event.relatedTarget instanceof Node && !event.currentTarget.contains(event.relatedTarget)) setOpen(false);
   }}>
     <span id="pdf-brush-label">Brush</span>
     <button ref={button} type="button" className="pdf-brush-trigger" aria-haspopup="listbox"
       aria-expanded={open} aria-controls={open ? 'pdf-brush-options' : undefined}
-      aria-labelledby="pdf-brush-label pdf-brush-current" disabled={disabled} onClick={() => setOpen(!open)}
+      aria-labelledby="pdf-brush-label pdf-brush-current" disabled={disabled} onClick={() => setOpen(previous => !previous)}
       onKeyDown={event => {
         if (event.key === 'ArrowDown' || event.key === 'ArrowUp') { event.preventDefault(); setOpen(true); }
         if (open && event.key === 'Escape') { event.preventDefault(); close(); }

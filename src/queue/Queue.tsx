@@ -23,6 +23,7 @@ function QueueRemoval({entry,onClosed}:{entry:Entry;onClosed:()=>void}) {
     return ()=>{active=false;};
   },[publicationId,destination,entry.outputDeleted,entry.status]);
   return <RemoveDialog paths={files.length?files:[destination||'Output unavailable']} canDelete={files.length>0}
+    multiple={entry.type==='Split PDF'&&(entry.outputCount??0)>1}
     onClosed={onClosed} removeFromList={()=>queue.remove(entry.id)} deleteFile={async()=>{
       if(publicationId==null)return;
       await history.drain();

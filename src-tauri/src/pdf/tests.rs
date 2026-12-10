@@ -92,6 +92,137 @@ fn merge_fixture(path: &Path, marker: &str, font: &str) {
     std::fs::write(path, data).unwrap();
 }
 
+fn split_settings(mode: &str, ranges: &[(u16, u16)], count: u16) -> split::SplitSettings {
+    let ranges: Vec<_> = ranges.iter().map(|(first, last)| serde_json::json!({"first": first, "last": last})).collect();
+    serde_json::from_value(serde_json::json!({"mode": mode, "ranges": ranges, "outputCount": count})).unwrap()
+}
+
+#[test]
+fn split_pdf_preserves_content_geometry_and_entry_order_in_both_modes() {
+    let dir = work();
+    let input = dir.path().join("季度 PDF — approved.PDF");
+    merge_fixture(&input, "Split", "Helvetica");
+    let original_bytes = std::fs::read(&input).unwrap();
+    let inputs = [
+        ("everyPage", vec![], vec![vec![0], vec![1]]),
+        ("pageRanges", vec![(2, 2), (1, 2), (2, 2)], vec![vec![1], vec![0, 1], vec![1]]),
+        ("pageRanges", vec![(1, 2)], vec![vec![0, 1]]),
+    ];
+    for (index, (mode, ranges, expected)) in inputs.into_iter().enumerate() {
+        let parent = dir.path().join(format!("mode-{index}"));
+        std::fs::create_dir(&parent).unwrap();
+        let destination = parent.canonicalize().unwrap().join(if expected.len() == 1 {
+            "single.pdf".into()
+        } else {
+            split::folder_name(&input)
+        });
+        let count = expected.len() as u16;
+        let control = Control::default();
+        let mut progress = Vec::new();
+        let result = split::split_pdfs(&input, &destination, &split_settings(mode, &ranges, count), &control,
+            &mut |done, total| progress.push((done, total)), &mut || {}).unwrap();
+        assert_eq!(result.path, destination);
+        assert_eq!(progress, (0..=count).map(|done| (done, count)).collect::<Vec<_>>());
+        assert_eq!(result.receipts.len(), usize::from(count));
+        let _lock = SERIAL.lock().unwrap();
+        let pdf = library().unwrap();
+        let source = load(pdf, &input).unwrap();
+        for (index, (receipt, pages)) in result.receipts.iter().zip(expected).enumerate() {
+            let path = Path::new(&receipt.path);
+            assert_eq!(crate::history::checked_file(path).unwrap(), *receipt);
+            if count > 1 {
+                let first = pages.first().unwrap() + 1;
+                let last = pages.last().unwrap() + 1;
+                let suffix = if first == last {format!("page-{first}")} else {format!("pages-{first}-{last}")};
+                assert_eq!(path.file_name().unwrap(), format!("季度 PDF — approved-{:03}-{suffix}.pdf", index + 1).as_str());
+            }
+            let output = load(pdf, path).unwrap();
+            assert_eq!(output.pages().len(), pages.len() as i32);
+            for (position, source_index) in pages.into_iter().enumerate() {
+                let original = source.pages().get(source_index).unwrap();
+                let copied = output.pages().get(position as i32).unwrap();
+                assert_eq!(copied.width(), original.width());
+                assert_eq!(copied.height(), original.height());
+                assert_eq!(copied.rotation().unwrap(), original.rotation().unwrap());
+                assert_eq!(copied.text().unwrap().all(), original.text().unwrap().all());
+                let config = PdfRenderConfig::new().set_target_width(180);
+                assert_eq!(copied.render_with_config(&config).unwrap().as_image().unwrap().to_rgba8(),
+                    original.render_with_config(&config).unwrap().as_image().unwrap().to_rgba8());
+            }
+        }
+        // A cancellation after the single commit point leaves the validated result intact.
+        control.cancel();
+        assert!(destination.exists());
+    }
+    assert_eq!(std::fs::read(&input).unwrap(), original_bytes);
+}
+
+#[test]
+fn split_pdf_rechecks_range_bounds_and_page_count_before_writing() {
+    let dir = work();
+    let input = dir.path().join("source.pdf");
+    merge_fixture(&input, "Split", "Helvetica");
+    let output = dir.path().join("one.pdf");
+    for (settings, error) in [
+        (split_settings("everyPage", &[], 1), "page count changed"),
+        (split_settings("pageRanges", &[(2, 1)], 1), "starts after it ends"),
+        (split_settings("pageRanges", &[(0, 1)], 1), "from 1 to 2"),
+        (split_settings("pageRanges", &[(1, 3)], 1), "from 1 to 2"),
+    ] {
+        assert!(split::split_pdfs(&input, &output, &settings, &Control::default(), &mut quiet, &mut || {})
+            .err().unwrap().contains(error));
+    }
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+}
+
+#[test]
+fn split_pdf_rejects_existing_and_late_collisions_for_files_and_folders() {
+    let dir = work();
+    let input = dir.path().join("source.pdf");
+    merge_fixture(&input, "Split", "Helvetica");
+    let parent = dir.path().canonicalize().unwrap();
+    let folder = parent.join(split::folder_name(&input));
+    let file = parent.join("selected.pdf");
+    let collision_cases = [
+        (file.clone(), file, split_settings("pageRanges", &[(2, 2)], 1)),
+        (folder.clone(), folder.join("source-001-page-1.pdf"), split_settings("everyPage", &[], 2)),
+    ];
+    for (chosen, collision, settings) in collision_cases {
+        let create_collision = || {
+            std::fs::create_dir_all(collision.parent().unwrap()).unwrap();
+            std::fs::write(&collision, b"existing data").unwrap();
+        };
+        assert!(split::split_pdfs(&input, &chosen, &settings, &Control::default(), &mut quiet, &mut || create_collision()).is_err());
+        assert!(split::split_pdfs(&input, &chosen, &settings, &Control::default(), &mut quiet, &mut || panic!("Collision should be rejected during preflight")).is_err());
+        assert_eq!(std::fs::read(&collision).unwrap(), b"existing data");
+        if chosen.is_dir() {
+            assert_eq!(std::fs::read_dir(chosen).unwrap().count(), 1);
+        }
+    }
+    assert_eq!(std::fs::read_dir(&parent).unwrap().count(), 3);
+}
+
+#[test]
+fn split_pdf_cancellation_during_staging_or_at_publication_leaves_no_outputs() {
+    let dir = work();
+    let input = dir.path().join("source.pdf");
+    merge_fixture(&input, "Split", "Helvetica");
+    let parent = dir.path().canonicalize().unwrap();
+    let folder = parent.join(split::folder_name(&input));
+    for (destination, settings, cancel_after_first) in [
+        (folder.clone(), split_settings("everyPage", &[], 2), true),
+        (folder, split_settings("everyPage", &[], 2), false),
+        (parent.join("single.pdf"), split_settings("pageRanges", &[(1, 2)], 1), false),
+    ] {
+        let control = Control::default();
+        let result = split::split_pdfs(&input, &destination, &settings, &control, &mut |done, _| {
+            if done == 1 && cancel_after_first { control.cancel(); }
+        }, &mut || control.cancel());
+        assert_eq!(result.err().as_deref(), Some(crate::process::CANCELLED));
+        assert_eq!(std::fs::read_dir(&parent).unwrap().count(), 1);
+    }
+}
+
 #[test]
 fn merge_retains_order_sizes_rotation_content_shared_resources_and_annotations() {
     let dir = work();

@@ -8,6 +8,7 @@ import Settings from './components/Settings';
 import {useCompanion} from './companion/useCompanion';
 import Converter from './converter/Converter';
 import MergePdf from './converter/MergePdf';
+import SplitPdf, {useSplitPdf} from './converter/SplitPdf';
 import {SignPdfPage, useSignPdfSelection} from './sign-pdf/SignPdfPage';
 import ImagesToPdf from './converter/ImagesToPdf';
 import AppShell from './components/AppShell';
@@ -22,6 +23,7 @@ export default function App() {
   const [selection, dispatchSelection] = useReducer(selectionReducer, initialSelection);
   const selectionBusy = useRef(false);
   const signPdf = useSignPdfSelection();
+  const splitPdf = useSplitPdf();
   // Lives above page destinations: switching pages never resets either workflow.
   const conversion = useConversion(selection, dispatchSelection, activePage === 'Images to PDF');
   const companion=useCompanion();
@@ -33,6 +35,7 @@ export default function App() {
       : activePage === 'Converter' ? <Converter state={selection} dispatch={dispatchSelection} busy={selectionBusy} conversion={conversion} />
       : activePage === 'Images to PDF' ? <ImagesToPdf conversion={conversion} selecting={selection.selecting} />
       : activePage === 'Merge PDF' ? <MergePdf conversion={conversion} selecting={selection.selecting} />
+      : activePage === 'Split PDF' ? <SplitPdf controller={splitPdf} />
       : activePage === 'Sign PDF' ? <SignPdfPage selection={signPdf} />
       : activePage === 'Queue' ? <Queue />
       : activePage === 'History' ? <History />

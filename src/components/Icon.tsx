@@ -8,6 +8,7 @@ const paths = {
   // Copied from the companion popup's Settings SVG; no runtime/build coupling.
   settings: 'm9 3-.6 2.3-2 1.2-2.3-.6-2 3.4L4 11v2l-1.9 1.7 2 3.4 2.3-.6 2 1.2L9 21h4l.6-2.3 2-1.2 2.3.6 2-3.4L18 13v-2l1.9-1.7-2-3.4-2.3.6-2-1.2L13 3Z',
   document: 'M6 3h8l4 4v14H6zM14 3v5h4M9 12h6M9 16h6',
+  splitDocument: 'M4 10V3h11l5 5v2M15 3v5h5M4 16v5h16v-5M3 13h2m3 0h2m3 0h2m3 0h3',
   sign: 'M5 3h9l4 4v4M14 3v5h4M13 21H5V3m4 9h4m-4 4h2m3 3 1-4 4-4 3 3-4 4-4 1z',
   eraser: 'm4 13 8-9a2 2 0 0 1 3 0l5 5a2 2 0 0 1 0 3l-7 8H8l-4-4a2 2 0 0 1 0-3ZM7 10l9 8m-3 2h8',
   draw: 'm5 16-1 4 4-1L20 7l-3-3L5 16Zm10-10 3 3',

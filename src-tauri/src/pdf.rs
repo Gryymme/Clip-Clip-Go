@@ -15,6 +15,7 @@ use std::{
 };
 
 pub mod sign;
+pub(crate) mod split;
 
 const MAX_PAGES: u16 = 500;
 const MAX_PDF: u64 = 128 * 1024 * 1024;
@@ -809,6 +810,14 @@ pub fn merge_pdfs(
     output.publish()
 }
 
+fn check_new_output_directory(destination: &Path) -> Result<()> {
+    match std::fs::symlink_metadata(destination) {
+        Ok(_) => Err("That output folder already exists. Choose another location; existing contents are never overwritten.".into()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(_) => Err("The output folder could not be checked. Choose another location.".into()),
+    }
+}
+
 #[cfg(windows)]
 fn publish_directory(from: &Path, to: &Path) -> Result<()> {
     use std::os::windows::ffi::OsStrExt;
@@ -855,9 +864,7 @@ pub fn render_pages(
         .canonicalize()
         .map_err(err)?;
     let destination = parent.join(chosen.file_name().ok_or("Choose a folder name.")?);
-    if std::fs::symlink_metadata(&destination).is_ok() {
-        return Err("That output folder already exists. Choose a new name; existing contents are never overwritten.".into());
-    }
+    check_new_output_directory(&destination)?;
     let _lock = SERIAL.lock().unwrap();
     control.check()?;
     let doc = load(library()?, input)?;

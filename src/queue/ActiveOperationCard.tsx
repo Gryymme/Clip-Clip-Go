@@ -10,6 +10,7 @@ const activity: Record<TaskType, string> = {
   Converter:'Converting file…',
   'Images to PDF':'Converting images…',
   'Merge PDF':'Merging PDFs…',
+  'Split PDF':'Splitting PDF…',
   'Sign PDF':'Signing PDF…',
 };
 
@@ -22,9 +23,9 @@ function formatEta(seconds: number) {
 export default function ActiveOperationCard({entry, cancel}:{entry:Entry;cancel:(id:string)=>void}) {
   const {observed,percent} = progressReading(entry);
   const highestReading = useRef(observed);
-  const [visual,setVisual] = useState(() => advanceVisualProgress(2, observed, false));
+  const [visual,setVisual] = useState(() => advanceVisualProgress(entry.type === 'Split PDF' ? 0 : 2, observed, false));
   const cancelling = entry.status === 'cancelling';
-  const destination = entry.plannedDestination;
+  const destination = entry.type === 'Split PDF' ? undefined : entry.plannedDestination;
   const [approvedDestination,setApprovedDestination] = useState<string>();
   const [folderError,setFolderError] = useState('');
   useEffect(() => {
@@ -48,7 +49,7 @@ export default function ActiveOperationCard({entry, cancel}:{entry:Entry;cancel:
     highestReading.current = Math.max(highestReading.current, observed);
     const reading = highestReading.current;
     setVisual(value => advanceVisualProgress(value, reading, false));
-    if (cancelling) return;
+    if (cancelling || entry.type === 'Split PDF') return;
     const motion = matchMedia('(prefers-reduced-motion: reduce)');
     const lastReading = Date.now();
     const timer = setInterval(() => {
@@ -56,18 +57,18 @@ export default function ActiveOperationCard({entry, cancel}:{entry:Entry;cancel:
         setVisual(value => advanceVisualProgress(value, reading, true));
     },200);
     return () => clearInterval(timer);
-  },[observed, percent, cancelling]);
+  },[observed, percent, cancelling, entry.type]);
 
   const download = entry.download;
   const category = entry.thumbnail?.category;
   const name = entry.type === 'Downloader' && (category === 'audio' || category === 'video')
     ? `Downloading ${category}…` : activity[entry.type];
-  const input = entry.type === 'Converter' || entry.type === 'Sign PDF';
+  const input = entry.type === 'Converter' || entry.type === 'Sign PDF' || entry.type === 'Split PDF';
   const path = input ? entry.source : entry.destination;
   const title = path?.split(/[\\/]/).pop() || entry.title;
   const label = cancelling ? 'Cancelling…' : name;
   const unit = download?.stage === 'downloading' ? download.progressKind === 'fragments' ? ' of source fragments' : ' of the current source'
-    : entry.conversion?.pagesTotal ? ' of pages' : download?.stage === 'converting' ? ' of conversion' : '';
+    : entry.conversion?.pagesTotal ? ' of pages' : entry.type === 'Split PDF' ? ' of PDFs prepared' : download?.stage === 'converting' ? ' of conversion' : '';
   const measured = !cancelling && percent !== undefined
     ? `${download?.progressKind === 'estimated' ? 'About ' : ''}${Math.floor(Math.min(99,percent))}%${unit}` : undefined;
   const eta = useMemo(() => progressEta(entry, Date.now()), [entry]);
@@ -79,10 +80,11 @@ export default function ActiveOperationCard({entry, cancel}:{entry:Entry;cancel:
         <span style={{transform:`scaleX(${visual/100})`}}/>
       </div>
       {eta !== undefined && <p className="field-help numeric-value">{formatEta(eta)}</p>}
+      {entry.type === 'Split PDF' && <p className="field-help numeric-value" role="status">{entry.stage}</p>}
       {folderError && <p className="selection-error" role="alert">{folderError}</p>}
     </>}
     actions={<>
-      <OutputActions outputDisabled folderDisabled={!destination || approvedDestination !== destination} onOpen={() => void openFolder()}/>
+      {entry.type !== 'Split PDF' && <OutputActions outputDisabled folderDisabled={!destination || approvedDestination !== destination} onOpen={() => void openFolder()}/>}
       <button type="button" className="button button-secondary button-destructive active-operation-cancel" disabled={cancelling}
         onClick={() => cancel(entry.id)}>{cancelling?'Cancelling…':'Cancel'}</button>
     </>}

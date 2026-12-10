@@ -9,6 +9,7 @@ const server=await createServer({server:{middlewareMode:true,hmr:false,ws:false,
 try{
  const {default:Downloader}=await server.ssrLoadModule('/src/downloader/Downloader.tsx');
  const {default:Shell}=await server.ssrLoadModule('/src/components/AppShell.tsx');
+ const {default:ActiveOperationCard}=await server.ssrLoadModule('/src/queue/ActiveOperationCard.tsx');
  const {initialSettings,contract}=await server.ssrLoadModule('/src/downloader/model.ts');
  const noop=()=>{};
  const source={id:'1080p',ext:'mp4',video:true,audio:false,uncertain:false,vcodec:'h264',acodec:null,width:1920,height:1080,fps:59.94,bitrate:32100,size:9876543210,approximateSize:true,sampleRate:null,channels:null};
@@ -20,7 +21,7 @@ try{
  const fixtures=[['Demo data',base],['Worst case',worst],['Empty',{...base,inspection:null,url:''}],['One audio source',{...base,inspection:{id:1,media:{...media,formats:[audio]}},settings:{...initialSettings,mode:'audio',format:'flac'}}],['Unknown source',{...base,plan:{summary:'Output: MP4',uncertain:true,merge:false},inspection:{id:1,media:{...media,title:'J',formats:[{...source,id:'direct',uncertain:true,vcodec:null,width:null,height:null,fps:null,bitrate:null,size:null}]}}}],['Invalid settings',{...base,settings:{...initialSettings,quality:'bitrate',videoKbps:0},planError:'Video target bitrate must be 100–100000 kb/s.'}],['Ready to download',{...base,folder:'C:\\Downloads',plan:{summary:'Output: MP4 · 1080p · 59.94 fps · stream copy / remux',merge:true,videoEncoder:'h264',audioEncoder:'opus',copyVideo:true,copyAudio:true,uncertain:false}}]];
  for(const stage of ['inspecting','downloading','merging','converting','finalizing','cancelling','succeeded','failed','cancelled'])fixtures.push([stage,{...base,busy:!['succeeded','failed','cancelled'].includes(stage),job:{id:2,revision:1,stage,message:stage,percent:null,bytes:stage==='downloading'?1024:null,total:null,speed:null,eta:null,media:null,destination:stage==='succeeded'?worst.folder+'\\recording.mp4':null}}]);
 
- for(const [name,stream,percent,kind]of [['Source 1 measured',1,35,'bytes'],['Source 1 estimated',1,35,'estimated'],['Source 2 unknown total',2,null,null]])fixtures.push([name,{...base,busy:true,job:{id:2,revision:8,stage:'downloading',message:'Downloading selected source…',stream,streams:2,percent,progressKind:kind,bytes:512000,total:percent===null?null:1462857,speed:128000,eta:null,media:null,destination:null,diagnostics:[]}}]);
+ for(const [name,stream,percent,kind,eta]of [['Source 1 measured',1,35,'bytes',null],['Source 1 estimated',1,35,'estimated',45],['Source 2 unknown total',2,null,null,null],['Source 2 with ETA',2,35,'bytes',45]])fixtures.push([name,{...base,busy:true,job:{id:2,revision:8,stage:'downloading',message:'Downloading selected source…',stream,streams:2,percent,progressKind:kind,bytes:512000,total:percent===null?null:1462857,speed:128000,eta,media:null,destination:null,diagnostics:[]}}]);
  fixtures.push(['Bounded diagnostics',{...base,job:{id:2,revision:9,stage:'failed',message:'Merge failed. Expand diagnostics for details.',percent:null,bytes:null,total:null,speed:null,eta:null,media:null,destination:null,diagnostics:[{stage:'merging',engine:'FFmpeg',exitCode:42,selectedIds:['video-1080','audio'],detail:'Decoder rejected input. [redacted]'}]}}]);
  const received={id:'received',pageUrl:'https://page.example.test/watch?source=keep',frameUrl:'https://page.example.test/watch',mediaUrl:'https://cdn.example.test/stream?signature=keep%2Bvalue',mediaType:'hls',title:'Received media — 王秀英 <script>unsafe</script>',width:640,height:360,expiresAt:Date.now()+600000};
  fixtures.push(['Received candidate',{...base,received}],['Retained browser source',{...base,job:{id:8,revision:1,stage:'ready',browserSource:received}}],['Long received link',{...base,received:{...received,title:'Public proceedings — '.repeat(45),mediaUrl:'https://cdn.example.test/stream?policy='+ 'signed-policy-'.repeat(580)}}]);
@@ -29,10 +30,18 @@ try{
   const browserSource=fixture.job?.browserSource;
   const source=browserSource?{kind:'browser',candidateId:browserSource.id}:{kind:'link',url:fixture.url};
   const c={...fixture,browserSource,inspection:fixture.inspection&&{...fixture.inspection,source}};
-  const html=render(h(Shell,{activePage:'Downloader',onNavigate:noop},h(Downloader,{controller:c,onBrowserSetup:noop,companion:{status:{phase:'connected',candidate:c.received??null}}})));
-  assert.equal((html.match(/<h1>Downloader<\/h1>/g)??[]).length,1,'Only the shell owns the page heading');
+  // App renders FeatureResult above the form. Its active card owns transfer progress.
+  const download=c.job?.stage==='downloading'?c.job:null;
+  const progress=download&&h('section',{className:'feature-result feature-active', 'aria-label':'Active operation'},
+   h('ul',{className:'queue-list'},h(ActiveOperationCard,{entry:{id:'transfer',type:'Downloader',status:'running',title:c.name,source:c.url,destination:'',stage:download.message,percent:download.percent,download},cancel:noop})));
+  const html=render(h(Shell,{activePage:'Downloader',onNavigate:noop},progress,h(Downloader,{controller:c,onBrowserSetup:noop,companion:{status:{phase:'connected',candidate:c.received??null}}})));
+  assert.equal((html.match(/<h1>Online Video Downloader<\/h1>/g)??[]).length,1,'Only the shell owns the page heading');
+  assert.ok(html.includes('Paste a page link to download a video, or send a detected video from the ClipClipGO extension.'));
+  assert.ok(html.includes('<span>Downloader</span>'));
+  if(name==='Empty')assert.ok(html.includes('Inspect a page or direct link to detect video.'));
   assert.ok(html.includes('class="file-summary file-container"')&&html.includes('id="download-link-form"'));
-  assert.ok(html.includes('aria-label="Browser Companion"')&&html.includes('Browser companion setup'));
+  assert.ok(html.includes('aria-label="Browser Companion"'));
+  if(!browserSource||!c.inspection)assert.ok(html.includes('Browser companion setup'));
   const browserStart=html.indexOf('aria-label="Browser Companion"');
   if(c.inspection)assert.equal(html.indexOf('id="download-mode"')>browserStart,Boolean(browserSource));
   if(c.received||browserSource){
@@ -53,11 +62,17 @@ try{
    assert.ok(!html.includes('id="output-fps"'));
   }
   if(name==='inspecting')assert.ok(!html.includes('<progress')&&!html.includes('download-job-actions'));
-  if(name==='Source 1 estimated')assert.ok(html.includes('About 35%')&&html.includes('Source 1 of 2'));
-  if(name==='Source 2 unknown total'){
-   assert.ok(/<progress(?![^>]*value=)[^>]*>/.test(html));
-   assert.ok(html.includes('Source 2 of 2'));
+  if(name==='Source 1 measured')assert.match(html,/aria-valuenow="35" aria-valuetext="35% of the current source"/);
+  if(name==='Source 1 estimated'){
+   assert.match(html,/aria-valuenow="35" aria-valuetext="About 35% of the current source"/);
+   assert.match(html,/transform:scaleX\(0\.1225\)/);
+   assert.doesNotMatch(html,/About 45 seconds remaining/);
   }
+  if(name==='Source 2 unknown total'){
+   assert.match(html,/role="progressbar" aria-label="[^"]+"\s*>/);
+   assert.match(html,/transform:scaleX\(0\.35\)/);
+  }
+  if(name==='Source 2 with ETA')assert.match(html,/About 45 seconds remaining/);
   if(name==='Ready to download')assert.ok(!html.includes('Plan details')&&html.includes('Output Format'));
   documents.push([name,html]);
  }

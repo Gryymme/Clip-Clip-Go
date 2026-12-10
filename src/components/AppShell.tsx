@@ -31,7 +31,9 @@ export default function AppShell({ activePage, onNavigate, children }: { activeP
     return trackNavigationHighlight(nav,bar);
   },[]);
   useLayoutEffect(()=>{window.dispatchEvent(new Event('clipclipgo:shell-ready'));},[]);
-  const description = isFeaturePage(activePage) ? pages.find(page => page.name === activePage)?.description : undefined;
+  const page = pages.find(page => page.name === activePage);
+  const heading = page && 'heading' in page ? page.heading : activePage;
+  const description = isFeaturePage(activePage) ? page?.description : undefined;
   return <div className="app-shell">
     <a className="skip-link" href="#main-content">Skip to content</a>
     <WindowHeader />
@@ -46,7 +48,7 @@ export default function AppShell({ activePage, onNavigate, children }: { activeP
       <footer className="sidebar-footer"><p className="brand-attribution">GRYYMME © {new Date().getFullYear()}</p></footer>
     </aside>
     <div className="main-viewport"><main ref={scrollport} id="main-content" tabIndex={-1} aria-label={activePage}>
-      <div className="workspace"><header className="page-header"><h1>{activePage}</h1>{description&&<p className="field-help">{description}</p>}</header><div ref={content} className="page-content">{children}</div></div>
+      <div className="workspace"><header className="page-header"><h1>{heading}</h1>{description&&<p className="field-help">{description}</p>}</header><div ref={content} className="page-content">{children}</div></div>
     </main></div>
   </div>;
 }

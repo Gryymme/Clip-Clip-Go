@@ -63,8 +63,50 @@ function step(id:string,type:string,x:number,y:number) {
 function gesture(id:string, points:[number,number][]) {
   points.forEach(([x,y],index) => step(id,index === 0 ? 'pointerdown' : index === points.length - 1 ? 'pointerup' : 'pointermove',x,y));
 }
+function checkBrushDismissal() {
+  const trigger = select<HTMLButtonElement>('.pdf-brush-trigger');
+  const outside = select<HTMLButtonElement>('button[title="Undo drawing (Ctrl+Z)"]');
+  const expanded = () => trigger.getAttribute('aria-expanded');
+  const pointerDown = (element: HTMLElement) => flushSync(() => element.dispatchEvent(new PointerEvent('pointerdown', {bubbles:true, button:0})));
+  const key = (pressed: string) => flushSync(() => document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', {bubbles:true, cancelable:true, key:pressed})));
+  const unknownFocus = () => flushSync(() => document.activeElement!.dispatchEvent(new FocusEvent('focusout', {bubbles:true, relatedTarget:null})));
+
+  click('.pdf-brush-trigger');
+  equal(expanded(), 'true');
+  // Replay a focus handoff without a related target between pointerdown and click.
+  pointerDown(trigger);
+  unknownFocus();
+  equal(expanded(), 'true');
+  click('.pdf-brush-trigger');
+  equal(expanded(), 'false');
+  click('.pdf-brush-trigger');
+  unknownFocus();
+  equal(expanded(), 'true');
+  pointerDown(outside);
+  equal(expanded(), 'false');
+  outside.click();
+  equal(expanded(), 'false');
+
+  trigger.focus();
+  key('ArrowDown');
+  equal(document.activeElement?.getAttribute('role'), 'option');
+  key('End');
+  equal(document.activeElement?.textContent, 'Highlighter');
+  key('Home');
+  equal(document.activeElement, select('[role="option"]'));
+  key('ArrowUp');
+  equal(document.activeElement?.textContent, 'Highlighter');
+  key('Escape');
+  equal(expanded(), 'false');
+  equal(document.activeElement, trigger);
+  click('.pdf-brush-trigger');
+  select<HTMLInputElement>('input[aria-label="Brush thickness"]').focus();
+  flushSync(() => {});
+  equal(expanded(), 'false');
+}
 function run() {
   flushSync(() => root.render(<Fixture />));
+  checkBrushDismissal();
   const wheel = select<HTMLElement>('.pdf-draw-wheel');
   flushSync(() => wheel.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowRight',bubbles:true})));
   range('Brightness',32);
@@ -76,6 +118,8 @@ function run() {
   click('.pdf-brush-trigger');
   const highlighter = [...host.querySelectorAll<HTMLButtonElement>('[role="option"]')].find(option => option.textContent === 'Highlighter')!;
   flushSync(() => highlighter.click());
+  equal(select('.pdf-brush-trigger').getAttribute('aria-expanded'), 'false');
+  equal(document.activeElement, select('.pdf-brush-trigger'));
   for (const {name,color} of highlighterColors) {
     click('button[aria-label="' + name + '"]');
     equal(select('button[aria-label="' + name + '"]').getAttribute('aria-pressed'),'true');

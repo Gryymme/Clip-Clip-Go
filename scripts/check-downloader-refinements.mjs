@@ -262,7 +262,7 @@ try{
  assert.equal(await run('controller.settings.audioTrack'),'en');
  await run("phase('succeeded')");await until("!document.querySelector('.process-status')");
  await cdp('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-motion',value:'reduce'}]},sessionId);
- await run("choosePage('Converter')");await until("document.querySelector('h1').textContent==='Converter'");assert.equal(await run("document.querySelector('.page-content').getAnimations().length"),0);
+ await run("choosePage('Converter')");await until("document.querySelector('h1').textContent==='File Converter'");assert.equal(await run("document.querySelector('.page-content').getAnimations().length"),0);
  await run("document.querySelector('.outer summary').click()");assert.equal(await run("document.querySelector('.outer>.disclosure-panel').getAnimations().length"),0);
  // Development-only break-ui toggle, realistic extremes, narrow/zoom/RTL.
  // 640 CSS px at scale 2 represents a 1280 px viewport at 200% browser zoom.

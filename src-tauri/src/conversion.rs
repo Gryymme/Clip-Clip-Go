@@ -55,6 +55,7 @@ struct Inner {
     job: Option<Job>,
     selected: HashSet<PathBuf>,
     destinations: HashSet<PathBuf>,
+    split_destinations: HashSet<PathBuf>,
     destination_folders: HashSet<PathBuf>,
     outputs: HashSet<PathBuf>,
     receipts: std::collections::HashMap<PathBuf, (u64, Vec<crate::history::PublishedFile>)>,
@@ -102,7 +103,9 @@ impl Core {
         self.inner.lock().unwrap().destination_folders.contains(&folder).then_some(folder)
     }
     pub fn record_output(&self, path: &Path) -> Option<u64> {
-        let receipts=crate::history::publication_files(path);
+        self.record_output_receipts(path, crate::history::publication_files(path))
+    }
+    fn record_output_receipts(&self, path: &Path, receipts: Vec<crate::history::PublishedFile>) -> Option<u64> {
         let mut inner=self.inner.lock().unwrap();
         inner.outputs.insert(path.to_owned());
         inner.receipts.remove(path);
@@ -331,6 +334,19 @@ pub async fn probe_pdf(
     }
     let operation = core.inspect()?;
     tauri::async_runtime::spawn_blocking(move || crate::pdf::inspect(&path, &operation.control))
+        .await
+        .map_err(|_| "PDF inspection failed.")?
+}
+
+#[tauri::command]
+pub async fn probe_split_pdf(state: tauri::State<'_, Runtime>, input_path: String) -> Result<u16> {
+    let core = state.core.clone();
+    let path = core.authorize(&input_path)?;
+    if !crate::pdf::is_input(&path) {
+        return Err("Choose a PDF file.".into());
+    }
+    let operation = core.inspect()?;
+    tauri::async_runtime::spawn_blocking(move || crate::pdf::split::inspect_pages(&path, &operation.control))
         .await
         .map_err(|_| "PDF inspection failed.")?
 }
@@ -1157,6 +1173,83 @@ pub fn start_merge_pdf(
     Ok(job)
 }
 #[tauri::command]
+pub fn start_split_pdf(
+    state: tauri::State<'_, Runtime>,
+    input_path: String,
+    output_path: String,
+    settings: crate::pdf::split::SplitSettings,
+) -> Result<Job> {
+    let core = state.core.clone();
+    let input = core.authorize(&input_path)?;
+    if !crate::pdf::is_input(&input) {
+        return Err("Split PDF accepts PDF files only.".into());
+    }
+    if !(1..=500).contains(&settings.output_count) {
+        return Err("Choose between 1 and 500 PDF outputs.".into());
+    }
+    let chosen = if settings.output_count == 1 {
+        core.destination(&output_path)?
+    } else {
+        let path = PathBuf::from(output_path);
+        if !core.inner.lock().unwrap().split_destinations.contains(&path) {
+            return Err("Choose the destination in the Split PDF folder picker.".into());
+        }
+        path
+    };
+    state.previews.cancel_all();
+    let operation = core.reserve()?;
+    let id = core.sequence.fetch_add(1, Ordering::SeqCst) + 1;
+    let job = Job {
+        id, revision: 0, phase: JobPhase::Validating, input_path, destination: None, publication_id: None,
+        format: OutputFormat::Pdf, duration: None, seconds: 0.0, percent: None,
+        pages_done: None, pages_total: None, message: "Rechecking the PDF and split settings…".into(),
+    };
+    core.inner.lock().unwrap().job = Some(job.clone());
+    std::thread::spawn(move || {
+        let result = crate::pdf::split::split_pdfs(
+            &input, &chosen, &settings, &operation.control,
+            &mut |done, total| core.update(id, |job| {
+                if job.phase != JobPhase::Cancelling {
+                    job.phase = JobPhase::Running;
+                    job.percent = Some(f64::from(done) / f64::from(total) * 100.0);
+                    job.message = if total == 1 {
+                        if done == 0 {"Preparing the PDF…"} else {"Prepared the PDF…"}.into()
+                    } else {
+                        format!("Prepared {done} of {total} PDFs…")
+                    };
+                }
+            }),
+            &mut || core.update(id, |job| {
+                if job.phase != JobPhase::Cancelling {
+                    job.phase = JobPhase::Verifying;
+                    job.percent = None;
+                    job.message = if settings.output_count == 1 {"Publishing the validated PDF…"} else {"Publishing validated PDFs…"}.into();
+                }
+            }),
+        ).map(|output| {
+            let publication_id = core.record_output_receipts(&output.path, output.receipts);
+            (output.path, publication_id)
+        });
+        operation.control.cleanup();
+        drop(operation);
+        core.update(id, |job| match result {
+            Ok((path, publication_id)) => {
+                job.phase = JobPhase::Succeeded;
+                job.destination = Some(path.to_string_lossy().into_owned());
+                job.publication_id = publication_id;
+                job.percent = Some(100.0);
+                job.message = "Output saved and validated.".into();
+            }
+            Err(message) => {
+                job.phase = if message == CANCELLED {JobPhase::Cancelled} else {JobPhase::Failed};
+                job.message = message;
+            }
+        });
+    });
+    Ok(job)
+}
+
+#[tauri::command]
 pub fn get_conversion_status(state: tauri::State<'_, Runtime>) -> Option<Job> {
     state.core.job()
 }
@@ -1207,6 +1300,30 @@ pub async fn choose_queue_destination(
     })
     .await
     .map_err(|_| "Could not choose a destination.".to_string())?
+}
+
+#[tauri::command]
+pub async fn choose_split_folder(
+    window: tauri::WebviewWindow,
+    state: tauri::State<'_, Runtime>,
+    input_path: String,
+) -> Result<Option<String>> {
+    let core = state.core.clone();
+    let input = core.authorize(&input_path)?;
+    if !crate::pdf::is_input(&input) {
+        return Err("Choose a PDF file first.".into());
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        let Some(chosen) = window.dialog().file().set_parent(&window)
+            .set_title("Choose where to save the split PDFs").blocking_pick_folder() else {
+            return Ok(None);
+        };
+        let folder = chosen.into_path().map_err(|_| "Could not access that folder.")?
+            .canonicalize().map_err(|_| "The chosen folder is missing or inaccessible.")?;
+        let destination = save_path(folder.join(crate::pdf::split::folder_name(&input)), "pdf", true)?;
+        core.inner.lock().unwrap().split_destinations.insert(destination.clone());
+        Ok(Some(destination.to_string_lossy().into_owned()))
+    }).await.map_err(|_| "Could not choose a destination folder.".to_string())?
 }
 
 pub(crate) fn save_destination(

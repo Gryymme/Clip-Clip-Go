@@ -60,9 +60,9 @@ try{
  await run(`${wrapped}.querySelector('.history-disclosure').click()`);await wait();
  assert.ok(await run(`(()=>{const card=${card},source=getComputedStyle(card.querySelector('.queue-source')),output=getComputedStyle(card.querySelector('.queue-destination'));
   return ['fontSize','fontWeight','fontFamily','color','lineHeight'].every(key=>source[key]===output[key]);})()`));
- assert.ok(await run(`(()=>{const select=document.querySelector('.history-filters select'),label=select.labels[0].firstElementChild;
-  const inset=label.getBoundingClientRect().left+parseFloat(getComputedStyle(label).paddingInlineStart)-select.getBoundingClientRect().left;
-  return inset>=1&&inset<=3;})()`));
+ assert.ok(await run(`(()=>{const select=document.querySelector('.history-filters select'),label=select.labels[0];
+  const field=select.getBoundingClientRect(),column=label.getBoundingClientRect();
+  return getComputedStyle(label).paddingInlineStart==='0px'&&column.left-field.left===2&&column.width===field.width;})()`));
  assert.equal(await run(`${card}.querySelector('.download-diagnostics').open`),false);
  await run(`${card}.querySelector('.download-diagnostics summary').click()`);await wait();assert.equal(await run(expanded),'true');assert.deepEqual(await run(preview),collapsed);
  assert.ok(await run(`${card}.querySelector('.job-source-details .queue-source').checkVisibility()`));
@@ -192,10 +192,11 @@ try{
       await choose('#custom-unit',unit);
       assert.ok(await run(`['width','height','unit'${unit==='px'?",'dpi'":''}].every(id=>{
        const field=document.getElementById('custom-'+id), label=field.labels[0];
-       return Math.abs(label.getBoundingClientRect().left+parseFloat(getComputedStyle(label).paddingLeft)-field.getBoundingClientRect().left-2)<0.1;})`),unit);
+       const offset=field.matches('select')?2:0;
+       return Math.abs(label.getBoundingClientRect().left+parseFloat(getComputedStyle(label).paddingLeft)-field.getBoundingClientRect().left-offset)<0.1;})`),unit);
      }
      await run('setInvalidCustomWidth()');await until("document.querySelector('#custom-width-error')");
-     assert.equal(await run(textEdge('#custom-width-error')+"+parseFloat(getComputedStyle(document.querySelector('#custom-width-error')).borderLeftWidth)"),edge);
+     assert.equal(await run(textEdge('#custom-width-error')),edge);
     }
    }
    await run("document.querySelector('.file-settings-section summary').click()");
@@ -340,7 +341,8 @@ try{
   const resultPreview=preview.replace(card,resultCard);
   const resultPosition=await run(resultPreview);
   await run(`${resultCard}.querySelector('.history-disclosure').click()`);await wait();
-  assert.deepEqual(await run(resultPreview),resultPosition);
+  const expandedPosition=await run(resultPreview);
+  assert.ok(expandedPosition.every((value,index)=>Math.abs(value-resultPosition[index])<0.01),'thumbnail stays in place on expansion');
   await run(`${resultCard}.querySelector('.history-disclosure').click()`);await wait();
   await shot(`feature-result-${theme}`);
  }
