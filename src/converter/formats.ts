@@ -24,6 +24,7 @@ const inputRules = {
   bmp: { category: 'image', outputs: imageOutputs },
   tiff: { category: 'image', outputs: imageOutputs },
   heic: { category: 'image', outputs: imageOutputs },
+  ico: { category: 'image', outputs: imageOutputs },
   txt: { category: 'document', outputs: ['md', 'html', 'pdf'] },
   md: { category: 'document', outputs: ['html', 'txt', 'pdf'] },
   html: { category: 'document', outputs: ['md', 'txt', 'pdf'] },

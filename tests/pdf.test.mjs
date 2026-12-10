@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {addImages,moveImage,pageRangeError} from '../src/converter/pdf.ts';
+import {addImages,appendDroppedImages,moveImage,pageRangeError} from '../src/converter/pdf.ts';
 import {isDocumentRoute,outputFormats,normalizeExtension} from '../src/converter/formats.ts';
 import {readFile} from 'node:fs/promises';
 const image=n=>({name:`image-${n}.png`,path:`C:\\Images\\image-${n}.png`,sizeBytes:'1024'});
@@ -18,6 +18,9 @@ test('image pages add without losing order, reject excess/unsupported input and 
  assert.deepEqual(moveImage([a],0,-1),[a]);assert.deepEqual(moveImage([],0,1),[]);
  assert.deepEqual(moveImage([a,b,c],2,1),[a,b,c]);
  assert.throws(()=>addImages([], [{...a,name:'office.docx'}]),/still images/);
+ const icon={...a,name:'icon.ICO'};
+ assert.throws(()=>addImages([], [icon]),/still images/);
+ assert.deepEqual(appendDroppedImages([], [icon]).files,[]);
  assert.throws(()=>addImages(Array.from({length:100},(_,i)=>image(i)),[image(101)]),/100 images/);
  assert.deepEqual(addImages([a],[{...a,path:a.path.toUpperCase()}]),[a]);
 });

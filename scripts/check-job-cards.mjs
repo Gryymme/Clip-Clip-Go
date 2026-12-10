@@ -224,11 +224,16 @@ try{
  await run("fixture.view('Converter')");await until("document.querySelector('h1').textContent==='Converter'");
  await cdp('Emulation.setDeviceMetricsOverride',{width:1100,height:800,deviceScaleFactor:1,mobile:false},sessionId);
  await run("document.documentElement.style.fontSize='100%'");
- for(const [format,hasText] of [['png',true],['txt',true],['md',true],['html',true],['mp4',true],['mp3',true],['pdf',true],['pdf',false]]){
+ for(const [format,hasText] of [['png',true],['ico',true],['txt',true],['md',true],['html',true],['mp4',true],['mp3',true],['pdf',true],['pdf',false]]){
   await run(`selectConverterInput('${format}',${hasText})`);
   await until(`document.querySelector('.file-container h2').textContent.endsWith('.${format}')`);
   const options=await run("[...document.querySelector('#output-format').options].filter(o=>!o.disabled).map(o=>o.value)");
   assert.ok(options.length>0,format);
+  if(format==='ico'){
+   assert.deepEqual(options,['jpg','png','webp','bmp','tiff','ico']);
+   const imageInputs=await run("[...document.querySelectorAll('.supported-formats dt')].find(term=>term.textContent==='Image').nextElementSibling.textContent");
+   assert.ok(imageInputs.split(', ').includes('ICO'));
+  }
   for(const option of options){
    await choose('#output-format',option);
    await run("document.querySelectorAll('.output-section details:not([open]) summary').forEach(summary=>summary.click())");

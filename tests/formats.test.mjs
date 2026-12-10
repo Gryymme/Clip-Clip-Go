@@ -5,7 +5,7 @@ import { categorizeFile, identifyFile, normalizeExtension, inputExtensions, inpu
 const inputCategories = {
   video: ['mp4', 'mkv', 'webm', 'mov'],
   audio: ['mp3', 'wav', 'flac', 'm4a', 'ogg'],
-  image: ['jpg', 'jpeg', 'png', 'webp', 'bmp', 'tiff', 'tif', 'heic'],
+  image: ['jpg', 'jpeg', 'png', 'webp', 'bmp', 'tiff', 'tif', 'heic', 'ico'],
   document: ['txt', 'pdf', 'md', 'markdown', 'html', 'htm'],
 };
 
@@ -55,6 +55,7 @@ const expectedRoutes = {
   bmp: ['jpg', 'png', 'webp', 'bmp', 'tiff', 'ico'],
   tiff: ['jpg', 'png', 'webp', 'bmp', 'tiff', 'ico'],
   heic: ['jpg', 'png', 'webp', 'bmp', 'tiff', 'ico'],
+  ico: ['jpg', 'png', 'webp', 'bmp', 'tiff', 'ico'],
   txt: ['md', 'html', 'pdf'],
   pdf: ['txt', 'md', 'html', 'png', 'jpg'],
 };

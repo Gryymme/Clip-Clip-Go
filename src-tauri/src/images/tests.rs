@@ -199,6 +199,30 @@ fn crc(bytes: &[u8]) -> u32 {
 }
 
 #[test]
+fn ico_input_converts_the_largest_same_depth_frame_to_transparent_png() {
+    use image::codecs::ico::{IcoEncoder, IcoFrame};
+
+    let dir = dir();
+    let input = dir.path().join("multi-size.ICO");
+    let large = image::RgbaImage::from_fn(32, 32, |x, _| {
+        image::Rgba([40, 80, 120, if x < 16 { 0 } else { 128 }])
+    });
+    let small = image::RgbaImage::from_pixel(16, 16, image::Rgba([200, 10, 15, 255]));
+    let frames = [&large, &small].map(|pixels| {
+        IcoFrame::as_png(pixels, pixels.width(), pixels.height(), image::ExtendedColorType::Rgba8)
+            .unwrap()
+    });
+    IcoEncoder::new(File::create(&input).unwrap()).encode_images(&frames).unwrap();
+    assert!(is_image_input(&input));
+    assert!(!is_image_pdf_input(&input));
+
+    let output = run(&input, &dir.path().join("converted.png"), OutputFormat::Png);
+    let bytes = fs::read(output).unwrap();
+    assert_eq!(image::guess_format(&bytes).unwrap(), ImageFormat::Png);
+    assert_eq!(image::load_from_memory(&bytes).unwrap().into_rgba8(), large);
+}
+
+#[test]
 fn ico_contains_a_decodable_image_with_transparency_and_fits_icon_dimensions() {
     let dir = dir();
     let input = dir.path().join("transparent.png");

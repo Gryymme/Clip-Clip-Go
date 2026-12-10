@@ -205,7 +205,7 @@ fn inspect_drop(
                 }
                 .to_string()
             })?;
-            if images_only && !crate::images::is_image_input(&path) {
+            if images_only && !crate::images::is_image_pdf_input(&path) {
                 return Err("Unsupported image format.".into());
             }
             core.remember(&path);

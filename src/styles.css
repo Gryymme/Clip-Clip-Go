@@ -26,7 +26,7 @@
   --color-surface: #242424;
   --color-preview-neutral: #909090;
   --color-hover: #303030;
-  --color-clickable-hover: color-mix(in srgb, var(--color-surface), var(--color-text) 5%);
+  --color-clickable-hover: color-mix(in srgb, var(--color-surface), var(--color-text) 2.5%);
   --color-text: #f2f2f2;
   --color-secondary: #c6c6c6;
   --color-accent: #4285F4;
@@ -118,6 +118,7 @@ button { touch-action: manipulation; }
 main { block-size:100%; min-inline-size: 0; min-block-size: 0; overflow-y: auto; overflow-x: hidden; overscroll-behavior: none; overflow-anchor:none; padding: var(--workspace-inset); padding-inline-end: calc(var(--workspace-inset) + var(--shell-inset)); padding-block-end: calc(var(--workspace-inset) + var(--shell-inset)); scrollbar-gutter: stable; overflow-wrap: anywhere; }
 .workspace { min-inline-size: 0; max-inline-size: 64rem; margin-inline: auto; container-type: inline-size; }
 .page-header { margin-block-end: var(--space-5); }
+.page-header > .field-help { margin-inline-start: 1px; }
 h1,h2,h3 { line-height: var(--leading-heading); text-wrap: balance; }
 h1 { margin: 0; font-size: var(--text-title); font-weight: var(--weight-medium); letter-spacing: -.02em; }
 h2 { margin: 0 0 var(--space-3); font-size: var(--text-body); font-weight: var(--weight-medium); }
@@ -190,6 +191,7 @@ select,.text-input { display: block; inline-size: min(100%,22rem); min-inline-si
 .split-fields { display: grid; grid-template-columns: minmax(0, 11rem) minmax(0, 22rem); gap: var(--space-3); margin-block-start: var(--space-3); }
 .split-field-label { display: flex; align-items: center; gap: var(--space-1); min-block-size: 28px; margin-block-end: var(--space-1); }
 .split-field-label .field-label { margin: 0; }
+.split-fields .text-input { position: relative; inset-inline-start: calc(-1 * var(--dropdown-offset)); }
 @container (max-width: 32rem) {
   .split-fields { grid-template-columns: minmax(0, 22rem); }
 }
@@ -407,6 +409,7 @@ summary,a{transition:color var(--motion-fast),background-color var(--motion-fast
 .setup-dialog-heading button{width:40px;height:40px;min-height:40px;padding:8px;display:grid;place-items:center;border-radius:12px;background:transparent}
 .setup-dialog-heading button svg{width:20px;height:20px;flex:none}
 .companion-dialog-content{flex:1 1 auto;min-height:0;max-height:none}
+.split-pdf .companion-dialog-content { padding-inline-start: var(--space-4); }
 @media(hover:hover) and (pointer:fine) and (prefers-reduced-motion:no-preference){.setup-dialog-heading button:enabled:hover{transform:translateY(-1px)}.setup-dialog-heading button:enabled:active{transform:scale(.97)}}
 
 @media(prefers-reduced-motion:no-preference){:root.theme-changing,:root.theme-changing *,:root.theme-changing *::before,:root.theme-changing *::after{transition:background-color 150ms ease,color 150ms ease,border-color 150ms ease,outline-color 150ms ease,fill 150ms ease,stroke 150ms ease}}

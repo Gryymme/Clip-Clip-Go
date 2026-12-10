@@ -206,7 +206,7 @@ async function checkLayout(fixtures) {
           const modeBox=mode?.getBoundingClientRect(), rangeBox=range?.getBoundingClientRect();
           const columns=fields&&getComputedStyle(fields).gridTemplateColumns.split(' ').length;
           const misaligned=mode&&(Math.abs(modeLabel.getBoundingClientRect().left-modeBox.left-2)>0.1
-            || (range&&(Math.abs(rangeLabel.getBoundingClientRect().left-rangeBox.left)>0.1
+            || (range&&(Math.abs(rangeLabel.getBoundingClientRect().left-rangeBox.left-2)>0.1
               || (columns===2 ? rangeBox.left<=modeBox.right || Math.abs(rangeBox.top-modeBox.top)>0.1 : rangeBox.top<=modeBox.bottom))));
           resolve(invalid||misaligned?[name,theme,width,large,invalid?.textContent||invalid?.tagName||'field alignment']:null);
         }));

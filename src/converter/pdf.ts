@@ -1,7 +1,11 @@
 import { identifyFile } from './formats.ts';
 import type { NativeFile } from './selection.ts';
+function supportsImagePage(file: NativeFile) {
+  const input = identifyFile(file.name);
+  return input?.category === 'image' && input.format !== 'ico';
+}
 export function addImages(current: readonly NativeFile[], added: readonly NativeFile[]): NativeFile[] {
-  if (added.some(f => identifyFile(f.name)?.category !== 'image')) throw Error('Choose supported still images only.');
+  if (!added.every(supportsImagePage)) throw Error('Choose supported still images only.');
   const result = [...current];
   for (const file of added) if (!result.some(f => f.path.toLowerCase() === file.path.toLowerCase())) result.push(file);
   if (result.length > 100) throw Error('Choose at most 100 images. Remove some before adding more.');
@@ -28,7 +32,7 @@ export function appendDroppedImages(current:readonly NativeFile[],added:readonly
  if(locked)return {files:[...current],rejected:['Finish or cancel the active conversion before changing files.']};
  const files=[...current],rejected:string[]=[];
  for(const file of added){
-  if(identifyFile(file.name)?.category!=='image'){rejected.push(`${file.name}: unsupported image format.`);continue;}
+  if(!supportsImagePage(file)){rejected.push(`${file.name}: unsupported image format.`);continue;}
   if(files.some(f=>f.path.toLowerCase()===file.path.toLowerCase()))continue;
   if(files.length>=100){rejected.push(`${file.name}: the 100-image limit has been reached.`);continue;}
   files.push(file);

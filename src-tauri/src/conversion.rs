@@ -983,7 +983,7 @@ pub fn start_images_pdf(
         .iter()
         .map(|p| {
             let path = core.authorize(p)?;
-            if !crate::images::is_image_input(&path) {
+            if !crate::images::is_image_pdf_input(&path) {
                 return Err(
                     "Images to PDF accepts JPEG, PNG, WebP, BMP, TIFF and HEIC still images only."
                         .into(),

@@ -14,7 +14,7 @@ test('image formats are distinct from media engines and document plans', () => {
   for (const category of ['document','video','audio']) assert.equal(isImageFile({category}),false);
   assert.equal(isImageFile({category:'image'}),true);
   assert.equal(normalizeExtension('JPEG'),'jpg');assert.equal(normalizeExtension('TIF'),'tiff');
-  assert.equal(isImageFormat('ico'),true);assert.equal(normalizeExtension('ico'),null);
+  assert.equal(isImageFormat('ico'),true);assert.equal(normalizeExtension('ICO'),'ico');
 });
 test('white compositing is explained for JPEG and alpha-preserving routes stay distinct', () => {
   const info={width:2,height:3,format:'png',hasAlpha:true,orientationApplied:false};

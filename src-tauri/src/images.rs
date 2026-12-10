@@ -37,6 +37,10 @@ pub struct Decoded {
     pub info: ImageInfo,
 }
 pub fn is_image_input(path: &Path) -> bool {
+    is_image_pdf_input(path) || path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("ico"))
+}
+
+pub fn is_image_pdf_input(path: &Path) -> bool {
     matches!(
         path.extension()
             .and_then(|s| s.to_str())
@@ -60,7 +64,7 @@ fn format_from_image(format: ImageFormat) -> Result<OutputFormat> {
         ImageFormat::Bmp => Ok(OutputFormat::Bmp),
         ImageFormat::Tiff => Ok(OutputFormat::Tiff),
         ImageFormat::Ico => Ok(OutputFormat::Ico),
-        _ => Err("This file is not a supported JPEG, PNG, WebP, BMP, TIFF or HEIC image.".into()),
+        _ => Err("This file is not a supported JPEG, PNG, WebP, BMP, TIFF, HEIC or ICO image.".into()),
     }
 }
 fn limits() -> Limits {
