@@ -356,7 +356,7 @@ dependencies = [
 
 [[package]]
 name = "clip-clip-go"
-version = "2.1.0"
+version = "2.2.1"
 dependencies = [
  "base64 0.23.1",
  "getrandom 0.4.3",

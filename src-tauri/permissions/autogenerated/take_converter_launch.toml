@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-take-converter-launch"
+description = "Enables the take_converter_launch command without any pre-configured scope."
+commands.allow = ["take_converter_launch"]
+
+[[permission]]
+identifier = "deny-take-converter-launch"
+description = "Denies the take_converter_launch command without any pre-configured scope."
+commands.deny = ["take_converter_launch"]

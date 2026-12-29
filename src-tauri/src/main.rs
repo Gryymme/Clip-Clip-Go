@@ -25,10 +25,26 @@ mod startup_position;
 mod text;
 
 fn main() {
-    if std::env::args().nth(1).as_deref() == Some("--installer-remove-bridge") {
-        std::process::exit(companion::installer_remove_bridge(std::env::args().nth(2).as_deref()));
+    use std::ffi::OsStr;
+    let mut args = std::env::args_os().skip(1);
+    let command = args.next();
+    if command.as_deref() == Some(OsStr::new("--installer-remove-bridge")) {
+        let version = args.next();
+        std::process::exit(companion::installer_remove_bridge(
+            version.as_deref().and_then(OsStr::to_str),
+        ));
     }
-    tauri::Builder::default()
+    let mut builder = tauri::Builder::default();
+    let launch = if command.as_deref() == Some(OsStr::new("--convert")) {
+        // Signal the initial page before rendering. The path stays native until claimed.
+        builder = builder
+            .append_invoke_initialization_script("window.__CLIPCLIPGO_CONVERTER_LAUNCH__ = true;");
+        Some(media::parse_launch_path(args))
+    } else {
+        None
+    };
+    builder
+        .manage(media::ConverterLaunch::new(launch))
         .manage(appearance::Appearance::default())
         .manage(history::Runtime::default())
         .manage(session::Session::default())
@@ -101,6 +117,7 @@ fn main() {
             downloader::choose_download_folder,
             downloader::start_download,
             media::select_media_file,
+            media::take_converter_launch,
             conversion::configure_engines,
             conversion::probe_media,
             conversion::probe_image,

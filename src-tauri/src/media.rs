@@ -1,5 +1,11 @@
 use serde::Serialize;
-use std::{io::ErrorKind, path::Path};
+use std::{
+    ffi::OsString,
+    fs::File,
+    io::ErrorKind,
+    path::{Path, PathBuf},
+    sync::Mutex,
+};
 use tauri_plugin_dialog::DialogExt;
 
 #[derive(Debug, Serialize)]
@@ -17,6 +23,31 @@ pub enum SelectionError {
     PermissionDenied,
     NotAFile,
     MetadataError,
+    UnreadableFile,
+    InvalidLaunchArguments,
+    InvalidLaunchPath,
+    UnsupportedLaunchVideo,
+}
+
+pub struct ConverterLaunch(Mutex<Option<Result<PathBuf, SelectionError>>>);
+
+impl ConverterLaunch {
+    pub fn new(request: Option<Result<PathBuf, SelectionError>>) -> Self {
+        Self(Mutex::new(request))
+    }
+}
+
+pub fn parse_launch_path(
+    mut args: impl Iterator<Item = OsString>,
+) -> Result<PathBuf, SelectionError> {
+    let path = PathBuf::from(args.next().ok_or(SelectionError::InvalidLaunchArguments)?);
+    if args.next().is_some() || path.as_os_str().is_empty() {
+        return Err(SelectionError::InvalidLaunchArguments);
+    }
+    if !path.is_absolute() || path.to_str().is_none() {
+        return Err(SelectionError::InvalidLaunchPath);
+    }
+    Ok(path)
 }
 
 fn file_metadata(path: &Path) -> Result<MediaFile, SelectionError> {
@@ -34,6 +65,48 @@ fn file_metadata(path: &Path) -> Result<MediaFile, SelectionError> {
         path: path.to_string_lossy().into_owned(),
         size_bytes: metadata.len().to_string(),
     })
+}
+
+fn import_media_file(
+    path: &Path,
+    core: &crate::conversion::Core,
+) -> Result<MediaFile, SelectionError> {
+    let info = file_metadata(path)?;
+    File::open(path).map_err(|error| match error.kind() {
+        ErrorKind::NotFound => SelectionError::MissingFile,
+        ErrorKind::PermissionDenied => SelectionError::PermissionDenied,
+        _ => SelectionError::UnreadableFile,
+    })?;
+    core.remember(path);
+    Ok(info)
+}
+
+fn import_launch_video(
+    path: &Path,
+    core: &crate::conversion::Core,
+) -> Result<MediaFile, SelectionError> {
+    if !matches!(crate::engine::is_video_input(path), Ok(true)) {
+        return Err(SelectionError::UnsupportedLaunchVideo);
+    }
+    import_media_file(path, core)
+}
+
+// There is no webview-supplied path. Consume only this process's launch request.
+#[tauri::command]
+pub async fn take_converter_launch(
+    launch: tauri::State<'_, ConverterLaunch>,
+    state: tauri::State<'_, crate::conversion::Runtime>,
+) -> Result<MediaFile, SelectionError> {
+    let path = launch
+        .0
+        .lock()
+        .unwrap()
+        .take()
+        .ok_or(SelectionError::InvalidLaunchArguments)??;
+    let core = state.core.clone();
+    tauri::async_runtime::spawn_blocking(move || import_launch_video(&path, &core))
+        .await
+        .map_err(|_| SelectionError::MetadataError)?
 }
 
 #[tauri::command]
@@ -113,7 +186,7 @@ pub async fn select_pdfs(
     .map_err(|_| SelectionError::MetadataError)?
 }
 
-// No caller-supplied file path: stat only the file chosen in this native dialog.
+// Inspect only the file chosen in this native dialog.
 #[tauri::command]
 pub async fn select_media_file(
     window: tauri::WebviewWindow,
@@ -124,24 +197,35 @@ pub async fn select_media_file(
     let core = state.core.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let pdf_only = pdf_only.unwrap_or(false);
-        let extensions: Vec<&str> = if pdf_only { vec!["pdf"] } else {
+        let extensions: Vec<&str> = if pdf_only {
+            vec!["pdf"]
+        } else {
             extensions.iter().map(String::as_str).collect()
         };
         let chosen = window
             .dialog()
             .file()
             .set_parent(&window)
-            .set_title(if pdf_only { "Upload PDF" } else { "Select a file" })
-            .add_filter(if pdf_only { "PDF" } else { "Video, audio, images and documents" }, &extensions)
+            .set_title(if pdf_only {
+                "Upload PDF"
+            } else {
+                "Select a file"
+            })
+            .add_filter(
+                if pdf_only {
+                    "PDF"
+                } else {
+                    "Video, audio, images and documents"
+                },
+                &extensions,
+            )
             .blocking_pick_file();
         chosen
             .map(|file| {
                 let path = file
                     .into_path()
                     .map_err(|_| SelectionError::MetadataError)?;
-                let info = file_metadata(&path)?;
-                core.remember(&path);
-                Ok(info)
+                import_media_file(&path, &core)
             })
             .transpose()
     })
@@ -172,6 +256,79 @@ mod tests {
             file_metadata(&root.join("missing-test-file.mp4")).unwrap_err(),
             SelectionError::MissingFile
         );
+    }
+
+    #[test]
+    fn converter_launch_requires_one_absolute_path() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("REVice テスト clip.mp4");
+        let args = || [path.clone().into_os_string()].into_iter();
+        assert_eq!(parse_launch_path(args()).unwrap(), path);
+        assert_eq!(
+            parse_launch_path(args().chain(args())),
+            Err(SelectionError::InvalidLaunchArguments)
+        );
+        assert_eq!(
+            parse_launch_path(std::iter::empty()),
+            Err(SelectionError::InvalidLaunchArguments)
+        );
+        assert_eq!(
+            parse_launch_path(["clip.mp4".into()].into_iter()),
+            Err(SelectionError::InvalidLaunchPath)
+        );
+    }
+
+    #[test]
+    fn converter_launch_imports_a_readable_video_and_authorizes_the_same_path() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("target/converter-launch-tests");
+        std::fs::create_dir_all(&root).unwrap();
+        let dir = tempfile::tempdir_in(root).unwrap();
+        let core = crate::conversion::Core::default();
+        let path = dir.path().join("REVice テスト clip.mp4");
+        assert_eq!(
+            import_launch_video(&path, &core).unwrap_err(),
+            SelectionError::MissingFile
+        );
+        let folder = dir.path().join("folder.mp4");
+        std::fs::create_dir(&folder).unwrap();
+        assert_eq!(
+            import_launch_video(&folder, &core).unwrap_err(),
+            SelectionError::NotAFile
+        );
+        assert_eq!(
+            import_launch_video(&path.with_extension("mp3"), &core).unwrap_err(),
+            SelectionError::UnsupportedLaunchVideo
+        );
+        std::fs::write(&path, b"fixture").unwrap();
+        assert_eq!(
+            import_launch_video(&path, &core).unwrap().name,
+            "REVice テスト clip.mp4"
+        );
+        assert_eq!(
+            core.authorize(path.to_str().unwrap()).unwrap(),
+            path.canonicalize().unwrap()
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn converter_launch_rejects_a_video_locked_by_another_process() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("target/converter-launch-tests");
+        std::fs::create_dir_all(&root).unwrap();
+        let dir = tempfile::tempdir_in(root).unwrap();
+        let path = dir.path().join("locked.mp4");
+        let _lock = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .share_mode(0)
+            .open(&path)
+            .unwrap();
+        let core = crate::conversion::Core::default();
+        assert_eq!(
+            import_launch_video(&path, &core).unwrap_err(),
+            SelectionError::UnreadableFile
+        );
+        assert!(core.authorize(path.to_str().unwrap()).is_err());
     }
 }
 

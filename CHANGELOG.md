@@ -2,6 +2,37 @@
 
 All notable changes to ClipClipGO are documented here.
 
+## [2.2.1] - 2026-12-30
+
+### Added
+
+- Added support for sending videos from REVice Editor directly to File Converter in ClipClipGO, where the video was loaded and ready for conversion.
+
+## [2.2.0] - 2026-12-11
+
+Compared with the final repackaged Windows x64 2.1.0 installer and release-era source at `c2b3bbf`. The repack's complete build-source snapshot was unavailable.
+
+### Added
+
+- Split one PDF into individual pages or ordered page ranges. **Page ranges** is the default and accepts single pages, hyphens, and en dashes. The page count, inline validation, and a help dialog explain what each entry produces. The range field sits beside the mode on wider layouts and stacks below it on narrow windows.
+- Run each split as one cancellable Queue job and record its result in History when enabled. The Split PDF page also shows the result with History saving off. The shared Save dialog handles one output. Multiple outputs are validated and published together in a new source-named subfolder, with a PDF count and an **Open folder** action. Page content, size, and orientation are retained without rasterizing. Existing files are protected.
+- Show split progress as PDFs are prepared. The Queue and History removal dialog lists the individual outputs for a multi-file split.
+- Open ICO files in File Converter through **Choose file** or drag-and-drop. ICO inputs use the existing image output formats and retain transparency in formats that support it. For multi-image icons, the decoder prefers higher color depth, then larger pixel area. Image-to-ICO conversion remains available.
+
+### Changed
+
+- Use **Online Video Downloader**, **File Converter**, and **Sign or Edit PDF** as main page headings. Sidebar labels, job categories, and the separate Sign PDF editor title retain their existing names.
+- Update the Downloader description to “Paste a page link to download a video, or send a detected video from the ClipClipGO extension.” The Media Link card now says “Inspect a page or direct link to detect video.”
+- Stack the Media Link card’s thumbnail, text, and actions in very narrow layouts.
+- Place main-page descriptions 1 CSS pixel inside the heading edge. Align dropdown labels and nearby form copy, with a 2 CSS pixel optical offset on dropdown controls and the Split PDF range field. Align the Split modes help text with its dialog heading.
+- Add a subtle theme-aware hover tint to interactive Queue and History cards and saved signature cards. Existing focus indicators and reduced-motion settings apply.
+- Refresh the Windows setup’s bundled Microsoft WebView2 installer to file version 1.3.327.23. Provisioning remains available offline.
+
+### Fixed
+
+- Scope the Split PDF probe, destination-folder picker, and job submission commands to the local main window. File selection and drops can reach PDF validation and show the page count and settings.
+- Prevent a focus handoff from dismissing and retriggering the Sign PDF Brush menu in one click. The menu still closes on outside presses, confirmed focus departure, Escape, or selection.
+
 ## [2.1.0] - 2026-12-09
 
 Compared with the December 7 Windows x64 2.0.0 candidate and the nearest release-era Git commit, `8b876ab`. The 2.0.0 folder includes the installer and payload verification. Its exact source snapshot was unavailable.

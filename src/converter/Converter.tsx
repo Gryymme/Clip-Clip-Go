@@ -1,20 +1,20 @@
 import Disclosure from '../components/Disclosure';
 import { useRef } from 'react';
 import type { Dispatch } from 'react';
-import { identifyFile, inputGroups, outputGroups, outputHelp, isTextInput } from './formats';
+import { inputGroups, outputGroups, outputHelp, isTextInput } from './formats';
 import { claimDrop, selectMediaFile } from './native';
-import { selectionError, unsupportedFileError } from './selection';
+import { selectionError } from './selection';
 import type { SelectionAction, SelectionState } from './selection';
 import type { ConversionController } from './useConversion';
 import { isMediaFile, isImageFile, imageOutputHelp } from './conversion';
 import { ConversionAction, EngineSetup } from './ConversionControls';
 import RemoveButton from '../components/RemoveButton';
-import {featureResults} from '../queue/session';
 import FileSummary from './FileSummary';
 import {DropSelection,SelectionCard} from './SelectionCard';
 
-export default function Converter({ state, dispatch, busy, conversion: c }: {
+export default function Converter({ state, dispatch, busy, conversion: c, launchPending }: {
   state: SelectionState; dispatch: Dispatch<SelectionAction>; busy: { current: boolean }; conversion: ConversionController;
+  launchPending: boolean;
 }) {
   const selectButton = useRef<HTMLButtonElement>(null);
   const { file, selecting } = state;
@@ -24,7 +24,6 @@ export default function Converter({ state, dispatch, busy, conversion: c }: {
   const inspecting = c.engineLoading || c.probing;
   function reject(message:string) {
     dispatch({type:'failed', message});
-    featureResults.fail('Converter', message);
   }
   async function selectFile(paths?: string[]) {
     if (busy.current || locked || inspecting) return;
@@ -32,8 +31,7 @@ export default function Converter({ state, dispatch, busy, conversion: c }: {
     try {
       let file;
       if(paths){const result=await claimDrop(paths,false);if(result.rejected.length)throw result.rejected.join(' ');file=result.files[0]??null;}else file=await selectMediaFile();
-      if (file && !identifyFile(file.name)) reject(unsupportedFileError(file.name));
-      else dispatch({ type: 'selected', file });
+      dispatch({ type: 'selected', file });
     }
     catch (cause) {
       reject(typeof cause==='string'?cause:selectionError(cause));
@@ -41,7 +39,7 @@ export default function Converter({ state, dispatch, busy, conversion: c }: {
     finally { busy.current = false; }
   }
   function removeFile() { dispatch({ type: 'remove' }); requestAnimationFrame(() => selectButton.current?.focus()); }
-  const chooseButton = <button className={`button ${file ? 'button-secondary' : 'button-primary'}`} type="button" ref={selectButton} disabled={locked || inspecting || selecting} onClick={() => void selectFile()}>{selecting ? 'Choosing…' : file ? 'Replace' : 'Choose file'}</button>;
+  const chooseButton = <button className={`button ${file ? 'button-secondary' : 'button-primary'}`} type="button" ref={selectButton} disabled={locked || inspecting || selecting} onClick={() => void selectFile()}>{launchPending ? 'Loading…' : selecting ? 'Choosing…' : file ? 'Replace' : 'Choose file'}</button>;
   const convertButton = <ConversionAction controller={c} task="Converter" label="Convert file" disabled={!c.canConvert} onStart={c.start}/>;
   const settings = file && <section className="workflow-section output-section aligned-form-copy" aria-labelledby="output-heading">
       <h3 id="output-heading">Output</h3>
@@ -73,11 +71,12 @@ export default function Converter({ state, dispatch, busy, conversion: c }: {
     </section>;
   return <div className="converter">
     <section className="workflow-section" aria-label="Converter file">
+      {state.error && <p className="selection-error" role="alert">{state.error}</p>}
       <DropSelection multiple={false} locked={locked || inspecting || selecting} onDrop={selectFile} onError={message=>{if(locked||selecting||busy.current||inspecting)return;dispatch({type:'start'});reject(message);}}>
       {file ? <FileSummary file={file} conversion={c} footer={settings} actions={<>{convertButton}{chooseButton}<RemoveButton label="Remove selected file" disabled={locked || inspecting || selecting} onClick={removeFile}/></>} />
         : <SelectionCard title="Choose or drop a file" description="Convert a video, audio file, image, or document." actions={chooseButton} />}
       </DropSelection>
-      <p className="sr-only" role="status">{selecting ? 'Waiting for the native file dialog.' : state.notice}</p>
+      <p className="sr-only" role="status">{launchPending ? 'Loading the video from the launch request.' : selecting ? 'Waiting for the native file dialog.' : state.notice}</p>
     </section>
     {mediaInput && <EngineSetup controller={c} selecting={selecting} />}
   </div>;

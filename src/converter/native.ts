@@ -14,6 +14,10 @@ export async function selectMediaFile(): Promise<NativeFile | null> {
   return invoke<NativeFile | null>('select_media_file', { extensions: inputExtensions });
 }
 
+export async function takeConverterLaunch(): Promise<NativeFile> {
+  return invoke<NativeFile>('take_converter_launch');
+}
+
 function desktop() { if (!isTauri()) throw 'Engine checks and conversion are available in the ClipClipGO desktop app.'; }
 export async function configureEngines(source: 'current' | 'bundled'): Promise<EngineReport> {
   desktop(); return invoke('configure_engines', { source });

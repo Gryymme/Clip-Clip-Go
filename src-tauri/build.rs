@@ -122,6 +122,7 @@ fn main() {
             "choose_download_folder",
             "start_download",
             "select_media_file",
+            "take_converter_launch",
             "configure_engines",
             "probe_media",
             "probe_image",

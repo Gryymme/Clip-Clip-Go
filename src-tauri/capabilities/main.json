@@ -45,6 +45,7 @@
     "allow-generate-preview",
     "allow-cancel-preview",
     "allow-select-media-file",
+    "allow-take-converter-launch",
     "allow-select-images",
     "allow-select-pdfs",
     "allow-start-merge-pdf",
