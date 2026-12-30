@@ -74,6 +74,13 @@ test('error messages are actionable and hide raw native failures', () => {
   assert.equal(selectionError('raw stack trace'), selectionError({ code: 'unknown' }));
 });
 
+test('converter launch guidance allows image and video paths', () => {
+  for (const code of ['invalidLaunchArguments', 'invalidLaunchPath']) {
+    assert.match(selectionError({ code }), /absolute image or video path/);
+  }
+  assert.match(selectionError({ code: 'unsupportedLaunchMedia' }), /supported image or an MP4, MKV, WebM, or MOV video/);
+});
+
 test('file sizes handle zero, singular, large values and exact byte counts', () => {
   assert.equal(formatFileSize('0'), '0 bytes');
   assert.equal(formatFileSize('1'), '1 byte');

@@ -76,7 +76,7 @@ export default function Converter({ state, dispatch, busy, conversion: c, launch
       {file ? <FileSummary file={file} conversion={c} footer={settings} actions={<>{convertButton}{chooseButton}<RemoveButton label="Remove selected file" disabled={locked || inspecting || selecting} onClick={removeFile}/></>} />
         : <SelectionCard title="Choose or drop a file" description="Convert a video, audio file, image, or document." actions={chooseButton} />}
       </DropSelection>
-      <p className="sr-only" role="status">{launchPending ? 'Loading the video from the launch request.' : selecting ? 'Waiting for the native file dialog.' : state.notice}</p>
+      <p className="sr-only" role="status">{launchPending ? 'Loading the file from the launch request.' : selecting ? 'Waiting for the native file dialog.' : state.notice}</p>
     </section>
     {mediaInput && <EngineSetup controller={c} selecting={selecting} />}
   </div>;

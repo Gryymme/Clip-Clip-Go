@@ -26,7 +26,7 @@ pub enum SelectionError {
     UnreadableFile,
     InvalidLaunchArguments,
     InvalidLaunchPath,
-    UnsupportedLaunchVideo,
+    UnsupportedLaunchMedia,
 }
 
 pub struct ConverterLaunch(Mutex<Option<Result<PathBuf, SelectionError>>>);
@@ -81,12 +81,14 @@ fn import_media_file(
     Ok(info)
 }
 
-fn import_launch_video(
+fn import_launch_media(
     path: &Path,
     core: &crate::conversion::Core,
 ) -> Result<MediaFile, SelectionError> {
-    if !matches!(crate::engine::is_video_input(path), Ok(true)) {
-        return Err(SelectionError::UnsupportedLaunchVideo);
+    if !crate::images::is_image_input(path)
+        && !matches!(crate::engine::is_video_input(path), Ok(true))
+    {
+        return Err(SelectionError::UnsupportedLaunchMedia);
     }
     import_media_file(path, core)
 }
@@ -104,7 +106,7 @@ pub async fn take_converter_launch(
         .take()
         .ok_or(SelectionError::InvalidLaunchArguments)??;
     let core = state.core.clone();
-    tauri::async_runtime::spawn_blocking(move || import_launch_video(&path, &core))
+    tauri::async_runtime::spawn_blocking(move || import_launch_media(&path, &core))
         .await
         .map_err(|_| SelectionError::MetadataError)?
 }
@@ -278,35 +280,44 @@ mod tests {
     }
 
     #[test]
-    fn converter_launch_imports_a_readable_video_and_authorizes_the_same_path() {
+    fn converter_launch_imports_readable_media_and_authorizes_the_same_path() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("target/converter-launch-tests");
         std::fs::create_dir_all(&root).unwrap();
         let dir = tempfile::tempdir_in(root).unwrap();
         let core = crate::conversion::Core::default();
         let path = dir.path().join("REVice テスト clip.mp4");
         assert_eq!(
-            import_launch_video(&path, &core).unwrap_err(),
+            import_launch_media(&path, &core).unwrap_err(),
             SelectionError::MissingFile
         );
         let folder = dir.path().join("folder.mp4");
         std::fs::create_dir(&folder).unwrap();
         assert_eq!(
-            import_launch_video(&folder, &core).unwrap_err(),
+            import_launch_media(&folder, &core).unwrap_err(),
             SelectionError::NotAFile
         );
-        assert_eq!(
-            import_launch_video(&path.with_extension("mp3"), &core).unwrap_err(),
-            SelectionError::UnsupportedLaunchVideo
-        );
-        std::fs::write(&path, b"fixture").unwrap();
-        assert_eq!(
-            import_launch_video(&path, &core).unwrap().name,
-            "REVice テスト clip.mp4"
-        );
-        assert_eq!(
-            core.authorize(path.to_str().unwrap()).unwrap(),
-            path.canonicalize().unwrap()
-        );
+        for extension in ["mp3", "pdf", "gif"] {
+            let unsupported = path.with_extension(extension);
+            std::fs::write(&unsupported, b"fixture").unwrap();
+            assert_eq!(
+                import_launch_media(&unsupported, &core).unwrap_err(),
+                SelectionError::UnsupportedLaunchMedia
+            );
+            assert!(core.authorize(unsupported.to_str().unwrap()).is_err());
+        }
+        for extension in [
+            "mp4", "mkv", "webm", "mov", "png", "JPEG", "webp", "bmp", "TIF", "heic", "ico",
+        ] {
+            let source = path.with_extension(extension);
+            std::fs::write(&source, b"fixture").unwrap();
+            let imported = import_launch_media(&source, &core).unwrap();
+            assert_eq!(imported.name, source.file_name().unwrap().to_str().unwrap());
+            assert_eq!(imported.path, source.to_str().unwrap());
+            assert_eq!(
+                core.authorize(source.to_str().unwrap()).unwrap(),
+                source.canonicalize().unwrap()
+            );
+        }
     }
 
     #[cfg(windows)]
@@ -325,7 +336,7 @@ mod tests {
             .unwrap();
         let core = crate::conversion::Core::default();
         assert_eq!(
-            import_launch_video(&path, &core).unwrap_err(),
+            import_launch_media(&path, &core).unwrap_err(),
             SelectionError::UnreadableFile
         );
         assert!(core.authorize(path.to_str().unwrap()).is_err());

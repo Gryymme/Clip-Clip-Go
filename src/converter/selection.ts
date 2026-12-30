@@ -76,9 +76,9 @@ export function selectionError(error: unknown): string {
     case 'busy': return 'A conversion is active. Finish or cancel it before choosing another file.';
     case 'permissionDenied': return 'The file could not be accessed. Check your file permissions or choose another file.';
     case 'unreadableFile': return 'The selected file could not be opened for reading. Close any app that has locked it or choose another file.';
-    case 'invalidLaunchArguments': return 'Pass one absolute video path after --convert. Put quotes around the path.';
-    case 'invalidLaunchPath': return 'The --convert argument requires an absolute video path, such as C:\\Videos\\clip.mp4.';
-    case 'unsupportedLaunchVideo': return 'Choose an MP4, MKV, WebM, or MOV video for --convert.';
+    case 'invalidLaunchArguments': return 'Pass one absolute image or video path after --convert. Put quotes around the path.';
+    case 'invalidLaunchPath': return 'The --convert argument requires an absolute image or video path, such as C:\\Pictures\\photo.png.';
+    case 'unsupportedLaunchMedia': return 'Choose a supported image or an MP4, MKV, WebM, or MOV video for --convert.';
     default: return 'The file details could not be loaded. Try selecting the file again, or choose another file.';
   }
 }
